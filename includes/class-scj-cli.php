@@ -46,7 +46,7 @@ class SCJ_CLI {
 	public function popuni( $args, $assoc ) {
 		$dry = ! empty( $assoc['dry-run'] );
 		$n   = SCJ_Tools::fill_missing( $dry );
-		WP_CLI::success( ( $dry ? 'Bilo bi popunjeno: ' : 'Popunjeno: ' ) . $n['woo'] . ' WooCommerce, ' . $n['stavke'] . ' stavki.' );
+		WP_CLI::success( ( $dry ? 'Bilo bi popunjeno: ' : 'Popunjeno: ' ) . $n['woo'] . ' WooCommerce, ' . $n['stavke'] . ' stavki, ' . $n['izvori'] . ' zapisa vlastitih tipova.' );
 	}
 
 	/**

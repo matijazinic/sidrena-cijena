@@ -135,7 +135,7 @@ class SCJ_Exporter {
 	}
 
 	/**
-	 * Svi izvori redaka (WooCommerce + stavke cjenika).
+	 * Svi izvori redaka (WooCommerce, stavke cjenika, vlastiti tipovi zapisa).
 	 */
 	public static function all_rows() {
 		if ( SCJ_Plugin::woo_active() ) {
@@ -148,13 +148,23 @@ class SCJ_Exporter {
 			if ( ! $d || $d['iskljuci'] || null === $d['trenutna'] ) {
 				continue;
 			}
-			$row                    = $d;
-			$row['cijena_jedinica'] = ( $d['kolicina'] && $d['kolicina'] > 0 ) ? $d['trenutna'] / $d['kolicina'] : ( 'proizvod' === $d['tip'] ? $d['trenutna'] : null );
-			if ( 'proizvod' === $d['tip'] && '' === $row['jedinica'] ) {
-				$row['jedinica'] = (string) SCJ_Settings::get( 'jedinica_zadana' );
-			}
-			yield $row;
+			yield self::item_row( $d );
 		}
+		foreach ( SCJ_Sources::rows() as $d ) {
+			yield self::item_row( $d );
+		}
+	}
+
+	/**
+	 * Redak cjenika iz podataka stavke ili zapisa: cijena za jedinicu mjere i zadana jedinica za proizvode.
+	 */
+	public static function item_row( array $d ) {
+		$row                    = $d;
+		$row['cijena_jedinica'] = ( $d['kolicina'] && $d['kolicina'] > 0 ) ? $d['trenutna'] / $d['kolicina'] : ( 'proizvod' === $d['tip'] ? $d['trenutna'] : null );
+		if ( 'proizvod' === $d['tip'] && '' === $row['jedinica'] ) {
+			$row['jedinica'] = (string) SCJ_Settings::get( 'jedinica_zadana' );
+		}
+		return $row;
 	}
 
 	/**

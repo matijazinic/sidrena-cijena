@@ -7,7 +7,7 @@ defined( 'ABSPATH' ) || exit;
 class SCJ_Format {
 
 	/**
-	 * Pretvara unos (npr. "1.234,56" ili "12,5") u float ili null.
+	 * Pretvara unos (npr. "1.234,56", "12,5", "45 €", "od 45") u float ili null.
 	 */
 	public static function parse_price( $value ) {
 		if ( null === $value ) {
@@ -17,7 +17,10 @@ class SCJ_Format {
 		if ( '' === $value ) {
 			return null;
 		}
-		$value = str_replace( array( ' ', "\xc2\xa0", '€', 'EUR', 'eur' ), '', $value );
+		// Cijena iz tuđeg polja: "45 €", "45,00 EUR", "od 45", "45,-".
+		$value = preg_replace( '/^(od|cijena:?)\s*/iu', '', $value );
+		$value = preg_replace( '/[.,]-$/', '', $value );
+		$value = str_ireplace( array( ' ', "\xc2\xa0", "\xe2\x80\xaf", '€', 'EUR' ), '', $value );
 		if ( false !== strpos( $value, ',' ) && false !== strpos( $value, '.' ) ) {
 			// Pretpostavka: točka je separator tisućica, zarez decimala (hrvatski zapis).
 			if ( strrpos( $value, ',' ) > strrpos( $value, '.' ) ) {

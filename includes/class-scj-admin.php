@@ -141,6 +141,9 @@ class SCJ_Admin {
 				$last['missing'] ? (int) $last['missing'] . ' ' . SCJ_Format::plural( $last['missing'], 'stavka u zadnjem cjeniku nema', 'stavke u zadnjem cjeniku nemaju', 'stavki u zadnjem cjeniku nema' ) . ' sidrenu cijenu. <a href="' . esc_url( admin_url( 'admin.php?page=scj-alati' ) ) . '">Alati</a>' : 'Sve stavke u zadnjem cjeniku imaju sidrenu cijenu.',
 			);
 		}
+		foreach ( SCJ_Sources::stats() as $pt => $n ) {
+			$c[] = self::source_check( $pt, $n );
+		}
 		$bot = get_option( 'scj_bot_check' );
 		$c[] = array(
 			is_array( $bot ) ? ( $bot['ok'] ? 'ok' : 'err' ) : 'warn',
@@ -148,6 +151,31 @@ class SCJ_Admin {
 			is_array( $bot ) ? esc_html( $bot['msg'] ) . ' <small>(' . esc_html( wp_date( 'j. n. H:i', $bot['time'] ) ) . ')</small>' : 'Nije provjereno. Kliknite "Provjeri dostupnost robotima".',
 		);
 		return $c;
+	}
+
+	/**
+	 * Red na Statusu za vlastiti tip zapisa: koliko ih je, koliko nema cijenu (nisu u cjeniku) ili baznu cijenu.
+	 */
+	private static function source_check( $pt, array $n ) {
+		$obj   = function_exists( 'get_post_type_object' ) ? get_post_type_object( $pt ) : null;
+		$label = $obj ? $obj->label : $pt;
+		$parts = array( $n['ukupno'] . ' ' . SCJ_Format::plural( $n['ukupno'], 'objavljen zapis', 'objavljena zapisa', 'objavljenih zapisa' ) );
+		if ( $n['bez_cijene'] ) {
+			$parts[] = $n['bez_cijene'] . ' bez cijene (nisu u cjeniku)';
+		}
+		if ( $n['bez_bazne'] ) {
+			$parts[] = $n['bez_bazne'] . ' s cijenom, ali bez bazne cijene';
+		}
+		if ( $n['iskljuceno'] ) {
+			$parts[] = $n['iskljuceno'] . ' izvan cjenika';
+		}
+		$in = $n['ukupno'] - $n['bez_cijene'] - $n['iskljuceno'];
+		$parts[] = 'u cjeniku ' . $in;
+		return array(
+			$n['bez_bazne'] ? 'err' : ( $n['bez_cijene'] || ! $in ? 'warn' : 'ok' ),
+			'Tip zapisa: ' . $label,
+			esc_html( implode( ', ', $parts ) . '.' ) . ' <a href="' . esc_url( admin_url( 'edit.php?post_type=' . $pt ) ) . '">Zapisi</a>',
+		);
 	}
 
 	/**
@@ -285,11 +313,12 @@ class SCJ_Admin {
 		if ( 'fill' === $msg ) {
 			$woo = isset( $_GET['woo'] ) ? absint( $_GET['woo'] ) : 0; // phpcs:ignore
 			$st  = isset( $_GET['st'] ) ? absint( $_GET['st'] ) : 0; // phpcs:ignore
-			echo '<div class="notice notice-success"><p>Sidrena cijena upisana za ' . (int) $woo . ' WooCommerce proizvoda/varijacija i ' . (int) $st . ' stavki cjenika.</p></div>';
+			$cpt = isset( $_GET['cpt'] ) ? absint( $_GET['cpt'] ) : 0; // phpcs:ignore
+			echo '<div class="notice notice-success"><p>Sidrena cijena upisana za ' . (int) $woo . ' WooCommerce proizvoda/varijacija, ' . (int) $st . ' stavki cjenika i ' . (int) $cpt . ' zapisa vlastitih tipova.</p></div>';
 		} elseif ( 'import' === $msg ) {
 			$r = get_transient( 'scj_import_result_' . get_current_user_id() );
 			if ( is_array( $r ) ) {
-				echo '<div class="notice notice-' . ( $r['errors'] ? 'warning' : 'success' ) . '"><p>Ažurirano: ' . (int) $r['ok'] . ', novih stavki: ' . (int) ( isset( $r['created'] ) ? $r['created'] : 0 ) . ', preskočeno (proizvodi bez sidrene cijene u datoteci): ' . (int) $r['skip'] . '.</p>';
+				echo '<div class="notice notice-' . ( $r['errors'] ? 'warning' : 'success' ) . '"><p>Ažurirano: ' . (int) $r['ok'] . ', novih stavki: ' . (int) ( isset( $r['created'] ) ? $r['created'] : 0 ) . ', preskočeno (proizvodi i zapisi bez sidrene cijene u datoteci): ' . (int) $r['skip'] . '.</p>';
 				if ( $r['errors'] ) {
 					echo '<ul style="list-style:disc;margin-left:20px">';
 					foreach ( array_slice( $r['errors'], 0, 30 ) as $e ) {
@@ -480,6 +509,8 @@ class SCJ_Admin {
 			echo '</table>';
 		}
 
+		SCJ_Sources::render_settings();
+
 		echo '<h2>Objava cjenika</h2><table class="form-table">';
 		$f = (array) SCJ_Settings::get( 'formati' );
 		echo '<tr><th scope="row">Formati</th><td><label><input type="checkbox" name="' . esc_attr( $o ) . '[formati][]" value="csv" ' . checked( in_array( 'csv', $f, true ), true, false ) . '> CSV</label> &nbsp; <label><input type="checkbox" name="' . esc_attr( $o ) . '[formati][]" value="xml" ' . checked( in_array( 'xml', $f, true ), true, false ) . '> XML</label><p class="description">Odluka traži jedan od dva formata.</p></td></tr>';
@@ -505,14 +536,14 @@ class SCJ_Admin {
 		self::flash();
 
 		echo '<div class="card"><h2>1. Popuni nedostajuće sidrene cijene</h2>';
-		echo '<p>Bez sidrene cijene: <strong>' . (int) $dry['woo'] . '</strong> WooCommerce proizvoda/varijacija i <strong>' . (int) $dry['stavke'] . '</strong> stavki cjenika.</p>';
+		echo '<p>Bez sidrene cijene: <strong>' . (int) $dry['woo'] . '</strong> WooCommerce proizvoda/varijacija, <strong>' . (int) $dry['stavke'] . '</strong> stavki cjenika' . ( SCJ_Sources::all() ? ' i <strong>' . (int) $dry['izvori'] . '</strong> zapisa vlastitih tipova' : '' ) . '.</p>';
 		echo '<p>Upisuje <em>trenutnu redovnu cijenu</em> kao sidrenu. Točno je samo za proizvode kojima se cijena nije mijenjala od ' . esc_html( SCJ_Format::date_hr( (string) SCJ_Settings::get( 'sidreni_datum' ) ) ) . '. Za proizvode kojima se cijena mijenjala koristite uvoz (korak 2) ili ih ispravite ručno. Proizvodi i stavke dodani nakon tog datuma dobivaju datum kad su dodani (sidrena = cijena pri prvom uvrštenju).</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" onsubmit="return confirm(\'Upisati trenutnu redovnu cijenu kao sidrenu za sve stavke koje je nemaju?\')">';
 		wp_nonce_field( 'scj_fill' );
-		echo '<input type="hidden" name="action" value="scj_fill"><button class="button button-primary" ' . disabled( 0, $dry['woo'] + $dry['stavke'], false ) . '>Popuni</button></form></div>';
+		echo '<input type="hidden" name="action" value="scj_fill"><button class="button button-primary" ' . disabled( 0, $dry['woo'] + $dry['stavke'] + $dry['izvori'], false ) . '>Popuni</button></form></div>';
 
 		echo '<div class="card"><h2>2. Izvoz i uvoz (CSV)</h2>';
-		echo '<p>Preuzmite popis, u Excelu upišite stupac <code>sidrena_cijena</code> (i po potrebi <code>datum_sidrene_cijene</code>, npr. 2026-09-10 ili 10. 9. 2026.), pa ga vratite. WooCommerce proizvodi se prepoznaju po <code>id</code> ili <code>sifra</code> (SKU) i za njih se upisuje samo sidrena cijena.</p>';
+		echo '<p>Preuzmite popis, u Excelu upišite stupac <code>sidrena_cijena</code> (i po potrebi <code>datum_sidrene_cijene</code>, npr. 2026-09-10 ili 10. 9. 2026.), pa ga vratite. WooCommerce proizvodi se prepoznaju po <code>id</code> ili <code>sifra</code> (SKU) i za njih se upisuje samo sidrena cijena. Isto vrijedi za zapise vlastitih tipova (vrsta <code>cpt</code>): cijenu održava stranica, a uvozom se mijenjaju samo sidrena cijena, datum i isključenje.</p>';
 		echo '<p><strong>Stavke cjenika</strong> se uvozom mogu i stvoriti: redak s nazivom i cijenom koji ne odgovara postojećoj stavci (po <code>id</code>, <code>sifra</code> ili nazivu) postaje nova stavka. Prazne ćelije ne mijenjaju ništa, a <code>-</code> briše vrijednost. Stupci: ' . esc_html( implode( ', ', SCJ_Tools::COLUMNS ) ) . '. Dovoljni su oni koje trebate, npr. <code>sifra;naziv;redovna_cijena;sidrena_cijena;grupa</code>. Više grupa odvojite znakom <code>|</code>.</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="margin-bottom:12px">';
 		wp_nonce_field( 'scj_export_anchors' );
@@ -530,7 +561,8 @@ class SCJ_Admin {
 		echo '<div class="card"><h2>4. Kratki kodovi (stranice bez WooCommercea)</h2>';
 		echo '<p><code>[sidrena_cjenik vrsta="usluge"]</code> tablica usluga sa sidrenom cijenom<br>';
 		echo '<code>[sidrena_cjenik vrsta="proizvodi" grupa="slug-grupe"]</code> tablica proizvoda iz grupe<br>';
-		echo '<code>[sidrena_cijena id="123"]</code> cijena jedne stavke<br>';
+		echo '<code>[sidrena_cijena id="123"]</code> cijena jedne stavke ili zapisa vlastitog tipa (u predlošku tog tipa radi i bez id-a)<br>';
+		echo '<code>[sidrena_cjenik izvor="usluga"]</code> tablica zapisa jednog vlastitog tipa (ovdje "usluga")<br>';
 		echo '<code>[sidrena_arhiva]</code> poveznice na CSV/XML cjenike</p>';
 		echo '<p>Stavke unosite u <a href="' . esc_url( admin_url( 'edit.php?post_type=' . SCJ_Items::CPT ) ) . '">Stavke cjenika</a>.</p></div>';
 

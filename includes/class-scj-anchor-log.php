@@ -51,7 +51,7 @@ class SCJ_Anchor_Log {
 	 * Dodavanje polja (prije nije postojalo): sidrena je prvi upis, a datum je izmjena samo ako sidrena već postoji.
 	 */
 	public static function before_add( $object_id, $meta_key, $new ) {
-		if ( '_scj_sidrena' === $meta_key ) {
+		if ( '_scj_sidrena' === $meta_key || SCJ_Sources::is_anchor_key( $object_id, $meta_key ) ) {
 			self::$fresh[ (int) $object_id ] = true;
 		} elseif ( '_scj_datum' === $meta_key && is_scalar( $new ) && '' !== (string) $new ) {
 			self::maybe_log( $object_id, $meta_key, '', (string) $new );
@@ -65,7 +65,7 @@ class SCJ_Anchor_Log {
 	 * @param mixed  $new       Nova vrijednost.
 	 */
 	public static function before_update( $meta_id, $object_id, $meta_key, $new ) {
-		if ( ! in_array( $meta_key, self::KEYS, true ) ) {
+		if ( ! in_array( $meta_key, self::KEYS, true ) && ! SCJ_Sources::is_anchor_key( $object_id, $meta_key ) ) {
 			return;
 		}
 		$row = get_metadata_by_mid( 'post', $meta_id );
@@ -74,7 +74,8 @@ class SCJ_Anchor_Log {
 	}
 
 	private static function maybe_log( $object_id, $meta_key, $old, $new ) {
-		if ( '_scj_sidrena' === $meta_key ) {
+		$anchor = '_scj_sidrena' === $meta_key || SCJ_Sources::is_anchor_key( $object_id, $meta_key );
+		if ( $anchor ) {
 			$o = SCJ_Format::parse_price( $old );
 			$n = SCJ_Format::parse_price( $new );
 			if ( null === $o ) {
@@ -89,7 +90,9 @@ class SCJ_Anchor_Log {
 				return;
 			}
 			// Datum je zanimljiv samo ako sidrena cijena već postoji (prazan datum = referentni datum).
-			if ( '' === (string) get_post_meta( $object_id, '_scj_sidrena', true ) ) {
+			$d   = SCJ_Sources::is_source_post( $object_id ) ? SCJ_Sources::data( $object_id ) : null;
+			$has = $d ? null !== $d['sidrena'] : '' !== (string) get_post_meta( $object_id, '_scj_sidrena', true );
+			if ( ! $has ) {
 				return;
 			}
 		}
@@ -100,7 +103,7 @@ class SCJ_Anchor_Log {
 			't'   => time(),
 			'u'   => get_current_user_id(),
 			'id'  => (int) $object_id,
-			'k'   => '_scj_sidrena' === $meta_key ? 'sidrena' : 'datum',
+			'k'   => $anchor ? 'sidrena' : 'datum',
 			'old' => $old,
 			'new' => $new,
 			'src' => self::source(),
@@ -153,7 +156,7 @@ class SCJ_Anchor_Log {
 	 */
 	public static function confirm_script() {
 		$screen = get_current_screen();
-		if ( ! $screen || ! in_array( $screen->post_type, array( 'product', SCJ_Items::CPT ), true ) ) {
+		if ( ! $screen || ! in_array( $screen->post_type, array_merge( array( 'product', SCJ_Items::CPT ), SCJ_Sources::post_types() ), true ) ) {
 			return;
 		}
 		$msg = 'Sidrena cijena je cijena na dan ' . SCJ_Format::date_hr( (string) SCJ_Settings::get( 'sidreni_datum' ) ) . ' i u pravilu se ne mijenja. Mijenjajte je samo ako ispravljate grešku. Promjena se bilježi (Sidrene cijene -> Alati). Nastaviti?';

@@ -10,6 +10,7 @@ date_default_timezone_set( 'UTC' );
 define( 'ABSPATH', __DIR__ . '/' );
 define( 'DAY_IN_SECONDS', 86400 );
 define( 'MINUTE_IN_SECONDS', 60 );
+define( 'HOUR_IN_SECONDS', 3600 );
 $GLOBALS['T_UP']    = sys_get_temp_dir() . '/scj-test-' . getmypid();
 @mkdir( $GLOBALS['T_UP'], 0777, true );
 $GLOBALS['T_OPT']   = array( 'admin_email' => 'test@example.com', 'timezone_string' => 'Europe/Zagreb' );
@@ -67,23 +68,52 @@ function wp_schedule_event( $ts, $r, $h ) { $GLOBALS['T_CRON'][ $h ] = $ts; }
 function wp_clear_scheduled_hook( $h ) { unset( $GLOBALS['T_CRON'][ $h ] ); }
 function wp_mail() { $GLOBALS['T_MAIL'][] = func_get_args(); return true; }
 function wp_cache_flush_runtime() {}
+function wp_doing_cron() { return false; }
+function wp_doing_ajax() { return false; }
+function is_admin() { return false; }
+function get_current_user_id() { return 0; }
 function selected() { return ''; }
 function checked() { return ''; }
 // ---- postovi i meta
-function t_add_post( $title, array $meta, $status = 'publish', $order = 0 ) {
+#[AllowDynamicProperties]
+class WP_Post {}
+function t_post( $type, $title, $status, $order, $date_gmt ) {
 	$id = count( $GLOBALS['T_POSTS'] ) + 100;
-	$GLOBALS['T_POSTS'][ $id ] = (object) array( 'ID' => $id, 'post_title' => $title, 'post_type' => 'scj_stavka', 'post_status' => $status, 'menu_order' => $order );
+	$p  = new WP_Post();
+	foreach ( array( 'ID' => $id, 'post_title' => $title, 'post_type' => $type, 'post_status' => $status, 'menu_order' => $order, 'post_date_gmt' => $date_gmt ) as $k => $v ) { $p->$k = $v; }
+	$GLOBALS['T_POSTS'][ $id ] = $p;
+	return $id;
+}
+function t_add_post( $title, array $meta, $status = 'publish', $order = 0 ) {
+	$id = t_post( 'scj_stavka', $title, $status, $order, '2026-01-01 00:00:00' );
 	foreach ( $meta as $k => $v ) { $GLOBALS['T_META'][ $id ][ '_scj_' . $k ] = $v; }
+	return $id;
+}
+// Zapis tuđeg tipa (npr. "proizvod" iz Phox Studija ili ACF-a): meta ključevi kako su upisani.
+function t_add_cpt( $type, $title, array $meta, $status = 'publish', $date_gmt = '2026-01-01 00:00:00', $order = 0 ) {
+	$id = t_post( $type, $title, $status, $order, $date_gmt );
+	foreach ( $meta as $k => $v ) { $GLOBALS['T_META'][ $id ][ $k ] = $v; }
 	return $id;
 }
 function get_post( $p ) { if ( is_object( $p ) ) { return $p; } return $GLOBALS['T_POSTS'][ (int) $p ] ?? null; }
 function get_the_title( $p ) { return get_post( $p )->post_title; }
-function get_post_type( $id ) { $p = get_post( $id ); return $p ? $p->post_type : false; }
+function get_the_ID() { return $GLOBALS['T_CURRENT'] ?? false; }
+function get_post_type( $id = null ) { $p = get_post( $id ); return $p ? $p->post_type : false; }
+function get_post_field( $f, $id ) { $p = get_post( $id ); return $p && isset( $p->$f ) ? $p->$f : ''; }
 function get_post_meta( $id, $k, $s = true ) { return $GLOBALS['T_META'][ $id ][ $k ] ?? ''; }
-function update_post_meta( $id, $k, $v ) { $GLOBALS['T_META'][ $id ][ $k ] = $v; }
+function metadata_exists( $t, $id, $k ) { return isset( $GLOBALS['T_META'][ $id ] ) && array_key_exists( $k, $GLOBALS['T_META'][ $id ] ); }
+function update_post_meta( $id, $k, $v ) {
+	$had = metadata_exists( 'post', $id, $k );
+	$GLOBALS['T_META'][ $id ][ $k ] = $v;
+	do_action( $had ? 'updated_post_meta' : 'added_post_meta', 1, $id, $k, $v );
+}
+function delete_post_meta( $id, $k ) { unset( $GLOBALS['T_META'][ $id ][ $k ] ); do_action( 'deleted_post_meta', array( 1 ), $id, $k, '' ); }
+function post_type_exists( $pt ) { return 'nepostoji' !== $pt; }
 function get_posts( $args ) {
-	$out = array();
+	$out   = array();
+	$types = (array) ( $args['post_type'] ?? 'post' );
 	foreach ( $GLOBALS['T_POSTS'] as $id => $p ) {
+		if ( ! in_array( $p->post_type, $types, true ) ) { continue; }
 		if ( 'publish' === ( $args['post_status'] ?? 'publish' ) && 'publish' !== $p->post_status ) { continue; }
 		if ( ! empty( $args['meta_query'] ) ) {
 			$mq = $args['meta_query'][0];
@@ -91,8 +121,12 @@ function get_posts( $args ) {
 		}
 		$out[] = $id;
 	}
+	if ( isset( $args['orderby']['menu_order'] ) ) {
+		usort( $out, function ( $a, $b ) { return get_post( $a )->menu_order <=> get_post( $b )->menu_order ?: strcmp( get_post( $a )->post_title, get_post( $b )->post_title ); } );
+	}
 	return $out;
 }
+function get_metadata_by_mid( $t, $mid ) { return null; }
 // ---- $wpdb na SQLiteu
 class T_WPDB {
 	public $prefix = 'wp_';
@@ -127,7 +161,7 @@ $GLOBALS['wpdb'] = new T_WPDB();
 define( 'SCJ_VERSION', 'test' );
 define( 'SCJ_FILE', __FILE__ );
 $dir = getenv( 'SCJ_DIR' ) ?: dirname( __DIR__ );
-foreach ( array( 'settings', 'format', 'history', 'items', 'exporter', 'scheduler', 'rest', 'frontend' ) as $c ) {
+foreach ( array( 'settings', 'format', 'history', 'items', 'sources', 'anchor-log', 'exporter', 'scheduler', 'rest', 'frontend', 'tools' ) as $c ) {
 	require_once "$dir/includes/class-scj-$c.php";
 }
 final class SCJ_Plugin { public static function woo_active() { return false; } }

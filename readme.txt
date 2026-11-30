@@ -3,7 +3,7 @@ Tags: sidrena cijena, cjenik, woocommerce, hrvatska
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.2.1
+Stable tag: 1.3.0
 License: GPLv2 or later
 
 Bazna (sidrena) cijena, najniža cijena u 30 dana i dnevna objava cjenika u CSV/XML formatu.
@@ -24,6 +24,7 @@ Plugin pokriva oba pravilnika iz NN 132/2026, koja vrijede od 17. 11. 2026.: ist
 * Provjerava mogu li programi preuzeti cjenik, jer ga Cloudflare ili sigurnosni dodaci znaju blokirati.
 * Sidrene cijene možete popuniti skupno ili uvesti iz Excela (CSV). Uvozom se mogu napraviti i sve stavke cjenika odjednom.
 * Sidrenu cijenu usluge možete staviti bilo gdje na stranicu kratkim kodom, i ispod cijene koja je već napisana na stranici.
+* Ako stranica već ima svoj tip zapisa s cijenom (npr. "Usluge" ili "Proizvodi" s cijenom u ACF polju), plugin cijenu čita iz tog polja. Ne treba je upisivati drugi put.
 
 == Postavljanje (20-30 minuta) ==
 
@@ -31,7 +32,7 @@ Plugin pokriva oba pravilnika iz NN 132/2026, koja vrijede od 17. 11. 2026.: ist
 2. Sidrene cijene -> Postavke: upišite OIB (ili matični broj obrta), oblik (za web trgovinu "webshop"), adresu i oznaku prodajnog objekta (oznaka kao na računima).
 3. Ako prodajete hranu, piće, kozmetiku, sredstva za čišćenje, toaletne potrepštine ili proizvode za kućanstvo: odaberite te kategorije, za njih vrijedi datum 2. 5. 2025.
 4. Sidrene cijene -> Alati: popunite sidrene cijene (skupno ili uvozom CSV-a).
-5. Usluge bez WooCommercea unesite u Sidrene cijene -> Stavke cjenika (ručno ili uvozom CSV-a u Alatima). Na stranicu s cijenama stavite kratki kod [sidrena_cjenik vrsta="usluge"], a ako stranica već ima svoju tablicu, ispod svake cijene stavite [sidrena_cijena sifra="..." prikaz="sidrena"].
+5. Ako stranica već ima tip zapisa s cijenom (npr. usluge ili proizvodi napravljeni u ACF-u ili graditelju stranica), odaberite ga u Postavkama pod "Vlastiti tipovi zapisa" i upišite ime polja s cijenom. Inače usluge bez WooCommercea unesite u Sidrene cijene -> Stavke cjenika (ručno ili uvozom CSV-a u Alatima). Na stranicu s cijenama stavite kratki kod [sidrena_cjenik vrsta="usluge"], a ako stranica već ima svoju tablicu, ispod svake cijene stavite [sidrena_cijena sifra="..." prikaz="sidrena"].
 6. Sidrene cijene -> Status: kliknite "Objavi cjenik sada", pa "Provjeri dostupnost robotima".
 7. Postavite vanjski okidač: na stranici Status kopirajte adresu i dodajte je na besplatni cron-job.org ili UptimeRobot (5 minuta, ne treba pristup hostingu). Bez toga WordPress noću ne radi ako nitko ne posjeti stranicu.
 8. U podnožje stranice stavite poveznicu na arhivu cjenika ili kratki kod [sidrena_arhiva].
@@ -45,6 +46,7 @@ Plugin pokriva oba pravilnika iz NN 132/2026, koja vrijede od 17. 11. 2026.: ist
 * U naziv datoteke ulazi OIB (pravne osobe) ili matični broj (obrt i druge fizičke osobe). Upišite ga u Postavkama.
 * Hrana, piće, kozmetika, sredstva za čišćenje, toaletne potrepštine i proizvodi za kućanstvo imaju baznu cijenu na dan 2. 5. 2025. kod svih trgovaca; te kategorije označite u Postavkama.
 * Podržan je jedan prodajni objekt po instalaciji.
+* Vlastiti tip zapisa: jedan zapis je jedan redak cjenika. Ponavljajuća polja (repeater) i grupe polja nisu podržani. Za jedinicu i marku može se upisati stalna vrijednost (=kom) ili polje sa zamjenom (brend|=Egeria). Bazna cijena može biti u pluginovu okviru na zapisu ili u postojećem polju stranice, uz neobavezno polje "ista kao cijena". Zapisi bez cijene ne ulaze u cjenik, a stranica Status ih broji.
 * Ako se u trgovini napravljenoj u graditelju stranica sidrena cijena ne prikaže uz proizvod, [sidrena_cijena prikaz="sidrena"] ispiše je za trenutni proizvod, a [sidrena_cijena id="123"] ili sifra="SKU" za bilo koji Woo proizvod.
 * Kratki kod [sidrena_cijena] prima id ili sifra stavke (ili Woo proizvoda) i prikaz="sve", "cijena", "sidrena" ili "najniza". S oznaka="..." mijenjate tekst ispred iznosa, a oznaka="" ostavlja samo iznos.
 * Za programere: funkcije scj_stavka( ID ili šifra ) i scj_proizvod( proizvod, ID ili SKU ) vraćaju podatke za predloške, WP-CLI naredbe wp sidrena objavi, status, popuni i uvoz te filteri scj_columns, scj_row_values i scj_file_name.
@@ -60,6 +62,14 @@ Plugin je izrađen s pažnjom, prema pravilnicima o isticanju bazne cijene i o n
 * Prikazane i objavljene cijene redovito provjeravajte, posebno nakon ažuriranja plugina, WordPressa ili WooCommercea.
 
 == Changelog ==
+
+= 1.3.0 =
+* Vlastiti tipovi zapisa kao izvor cijena: u Postavkama odaberete tip zapisa (npr. "Usluge" ili "Proizvodi" iz ACF-a ili graditelja stranica) i polja s cijenom, šifrom, markom i jedinicom. Plugin cijenu čita iz tih polja i zapise objavljuje u cjeniku, bez ponovnog upisivanja.
+* Bazna cijena tih zapisa može se upisati u okvir "Bazna cijena i cjenik" na zapisu ili čitati iz postojećeg polja stranice, uz neobavezno polje "ista kao cijena".
+* Promjena cijene u tim poljima bilježi se u povijest cijena i odmah objavljuje novi cjenik.
+* Kratki kodovi [sidrena_cijena] i [sidrena_cjenik] i funkcija scj_stavka() rade i s tim zapisima. U predlošku zapisa [sidrena_cijena] radi bez id-a, a [sidrena_cjenik izvor="..."] prikazuje samo jedan tip zapisa.
+* Alati (popuni, izvoz, uvoz CSV-a) i stranica Status uključuju i te zapise.
+* Cijene se prepoznaju i u obliku "45 €", "45,00 EUR", "od 45" i "45,-".
 
 = 1.2.1 =
 * Ispravak: kad noću nema posjeta, prvi jutarnji posjet više ne objavljuje cjenik dvaput (kontrolna i dnevna objava u istom trenutku). Dnevna objava se preskače ako je cjenik već objavljen nakon zadanog vremena objave.

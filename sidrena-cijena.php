@@ -2,7 +2,7 @@
 /**
  * Plugin Name:       Sidrena cijena i cjenik
  * Description:       Isticanje bazne (sidrene) cijene, najniže cijene u zadnjih 30 dana i automatska dnevna objava cjenika u CSV/XML formatu prema pravilnicima iz NN 132/2026. Radi s WooCommerceom i bez njega (usluge i proizvodi kao stavke cjenika).
- * Version:           1.2.1
+ * Version:           1.3.0
  * Author:            Matija Žinić
  * Author URI:        https://zin-digital.com/
  * Plugin URI:        https://github.com/matijazinic/sidrena-cijena
@@ -21,7 +21,7 @@
 
 defined( 'ABSPATH' ) || exit;
 
-define( 'SCJ_VERSION', '1.2.1' );
+define( 'SCJ_VERSION', '1.3.0' );
 define( 'SCJ_FILE', __FILE__ );
 define( 'SCJ_DIR', plugin_dir_path( __FILE__ ) );
 define( 'SCJ_URL', plugin_dir_url( __FILE__ ) );
@@ -30,6 +30,7 @@ require_once SCJ_DIR . 'includes/class-scj-settings.php';
 require_once SCJ_DIR . 'includes/class-scj-format.php';
 require_once SCJ_DIR . 'includes/class-scj-history.php';
 require_once SCJ_DIR . 'includes/class-scj-items.php';
+require_once SCJ_DIR . 'includes/class-scj-sources.php';
 require_once SCJ_DIR . 'includes/class-scj-anchor-log.php';
 require_once SCJ_DIR . 'includes/class-scj-woo.php';
 require_once SCJ_DIR . 'includes/class-scj-exporter.php';
@@ -66,6 +67,7 @@ final class SCJ_Plugin {
 	public function boot() {
 		SCJ_History::maybe_upgrade();
 		SCJ_Items::init();
+		SCJ_Sources::init();
 		SCJ_Anchor_Log::init(); // Svi konteksti: admin, REST, WP-CLI, cron.
 		if ( self::woo_active() ) {
 			SCJ_Woo::init();

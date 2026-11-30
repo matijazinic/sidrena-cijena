@@ -75,12 +75,13 @@ class SCJ_Tools {
 	/**
 	 * Upisuje trenutnu redovnu cijenu kao sidrenu gdje sidrena nedostaje.
 	 *
-	 * @return array{woo:int, stavke:int}
+	 * @return array{woo:int, stavke:int, izvori:int}
 	 */
 	public static function fill_missing( $dry = false ) {
 		$n = array(
 			'woo'    => 0,
 			'stavke' => 0,
+			'izvori' => 0,
 		);
 		foreach ( self::woo_priced_products() as $p ) {
 			if ( '' !== (string) $p->get_meta( '_scj_sidrena', true ) || '' === (string) $p->get_regular_price() || self::excluded( $p ) ) {
@@ -118,6 +119,26 @@ class SCJ_Tools {
 				}
 			}
 		}
+		// Vlastiti tipovi zapisa: samo oni kojima se bazna cijena upisuje u plugin (ne iz polja stranice).
+		foreach ( SCJ_Sources::all() as $spec ) {
+			if ( SCJ_Sources::keys_of( $spec['sidrena'] ) ) {
+				continue;
+			}
+			foreach ( SCJ_Sources::ids( $spec['post_type'] ) as $id ) {
+				$d = SCJ_Sources::data( $id );
+				if ( ! $d || null !== $d['sidrena'] || null === $d['redovna'] || $d['iskljuci'] || '' !== $d['sidrena_opis'] ) {
+					continue;
+				}
+				$n['izvori']++;
+				if ( ! $dry ) {
+					update_post_meta( $id, '_scj_sidrena', (string) $d['redovna'] );
+					$first = self::item_first_offer_date( $id, SCJ_Sources::reference_date( $spec ) );
+					if ( '' !== $first && '' === (string) get_post_meta( $id, '_scj_datum', true ) ) {
+						update_post_meta( $id, '_scj_datum', $first );
+					}
+				}
+			}
+		}
 		if ( ! $dry ) {
 			SCJ_Rest::flush();
 		}
@@ -127,14 +148,14 @@ class SCJ_Tools {
 	/**
 	 * Stavka nastala nakon referentnog datuma: lokalni datum nastanka (Y-m-d), inače ''.
 	 */
-	private static function item_first_offer_date( $id ) {
+	private static function item_first_offer_date( $id, $ref = null ) {
 		$gmt = get_post_field( 'post_date_gmt', $id );
 		$ts  = ( $gmt && '0000-00-00 00:00:00' !== $gmt ) ? strtotime( $gmt . ' UTC' ) : 0;
 		if ( ! $ts ) {
 			return '';
 		}
 		$ymd = wp_date( 'Y-m-d', $ts );
-		return $ymd > (string) SCJ_Settings::get( 'sidreni_datum' ) ? $ymd : '';
+		return $ymd > (string) ( null === $ref ? SCJ_Settings::get( 'sidreni_datum' ) : $ref ) ? $ymd : '';
 	}
 
 	public static function handle_fill() {
@@ -145,6 +166,7 @@ class SCJ_Tools {
 				'scj_msg' => 'fill',
 				'woo'     => $n['woo'],
 				'st'      => $n['stavke'],
+				'cpt'     => $n['izvori'],
 			)
 		);
 	}
@@ -222,6 +244,27 @@ class SCJ_Tools {
 				)
 			);
 		}
+		foreach ( SCJ_Sources::all() as $spec ) {
+			foreach ( SCJ_Sources::ids( $spec['post_type'] ) as $id ) {
+				$d = SCJ_Sources::data( $id );
+				$row(
+					array(
+						'vrsta'                => 'cpt',
+						'id'                   => $id,
+						'sifra'                => $d['sifra'],
+						'naziv'                => $d['naziv'],
+						'tip'                  => $d['tip'],
+						'redovna_cijena'       => SCJ_Format::number( $d['redovna'] ),
+						'akcijska_cijena'      => SCJ_Format::number( $d['akcijska'] ),
+						'sidrena_cijena'       => SCJ_Format::number( $d['sidrena'] ),
+						'datum_sidrene_cijene' => (string) get_post_meta( $id, '_scj_datum', true ),
+						'jedinica'             => $d['jedinica'],
+						'marka'                => $d['marka'],
+						'iskljuci'             => $d['iskljuci'] ? 'da' : 'ne',
+					)
+				);
+			}
+		}
 		fclose( $out ); // phpcs:ignore
 		exit;
 	}
@@ -244,6 +287,7 @@ class SCJ_Tools {
 	 * Uvoz CSV-a (isti stupci kao izvoz; dovoljni su oni koji se mijenjaju).
 	 *
 	 * - WooCommerce proizvod (id ili sifra = SKU): upisuje se samo sidrena cijena i datum.
+	 * - Zapis vlastitog tipa (vrsta "cpt", id ili šifra): isto, samo bazna cijena i datum.
 	 * - Stavka cjenika (id, sifra ili točan naziv): ažuriraju se popunjena polja; "-" briše vrijednost.
 	 * - Nepoznata stavka s nazivom i cijenom: stvara se nova (objavljena), redoslijed prema retku u datoteci.
 	 * Prazna sidrena cijena kod uvoza stavki ostaje prazna (Alati -> Popuni), ne upisuje se današnja.
@@ -326,7 +370,21 @@ class SCJ_Tools {
 				continue;
 			}
 
-			// 2) Stavka cjenika: postojeća po id-u, šifri ili točnom nazivu.
+			// 2) Zapis vlastitog tipa: samo bazna cijena i datum (cijenu održava stranica).
+			$cid = 0;
+			if ( 'stavka' !== $vrsta ) {
+				$cid = ( $id && SCJ_Sources::is_source_post( $id ) ) ? $id : ( 'cpt' === $vrsta ? SCJ_Sources::id_by_sifra( $sifra ) : 0 );
+			}
+			if ( $cid ) {
+				$res[ self::import_source( $cid, $get, $line, $res['errors'] ) ? 'ok' : 'skip' ]++;
+				continue;
+			}
+			if ( 'cpt' === $vrsta ) {
+				$res['errors'][] = "Redak {$line}: nije pronađen zapis (id {$id}, šifra {$sifra}).";
+				continue;
+			}
+
+			// 3) Stavka cjenika: postojeća po id-u, šifri ili točnom nazivu.
 			$sid = ( $id && SCJ_Items::CPT === get_post_type( $id ) ) ? $id : 0;
 			if ( ! $sid && '' !== $sifra ) {
 				$sid = SCJ_Items::id_by_sifra( $sifra );
@@ -442,6 +500,47 @@ class SCJ_Tools {
 		fclose( $h ); // phpcs:ignore
 		SCJ_Rest::flush();
 		return $res;
+	}
+
+	/**
+	 * Uvoz retka za zapis vlastitog tipa. Bazna cijena iz polja stranice se ne mijenja (samo datum).
+	 *
+	 * @return bool je li nešto upisano.
+	 */
+	private static function import_source( $id, callable $get, $line, array &$errors ) {
+		$spec    = SCJ_Sources::for_post_type( get_post_type( $id ) );
+		$raw     = $get( 'sidrena_cijena' );
+		$date    = self::parse_date( $get( 'datum_sidrene_cijene' ) );
+		$changed = false;
+		if ( '' !== $raw && '-' !== $raw ) {
+			$anchor = SCJ_Format::parse_price( $raw );
+			$d      = SCJ_Sources::data( $id );
+			if ( null === $anchor ) {
+				$errors[] = "Redak {$line}: sidrena_cijena \"{$raw}\" nije broj, preskočeno.";
+			} elseif ( '' !== $d['sidrena_opis'] ) {
+				if ( null === $d['sidrena'] || abs( $d['sidrena'] - $anchor ) >= 0.005 ) {
+					$errors[] = "Redak {$line}: bazna cijena zapisa \"{$d['naziv']}\" je " . $d['sidrena_opis'] . ', promijenite je na zapisu.';
+				}
+			} else {
+				update_post_meta( $id, '_scj_sidrena', (string) $anchor );
+				$changed = true;
+			}
+		} elseif ( '-' === $raw && $spec && ! SCJ_Sources::keys_of( $spec['sidrena'] ) ) {
+			update_post_meta( $id, '_scj_sidrena', '' );
+			$changed = true;
+		}
+		if ( '' !== $date ) {
+			update_post_meta( $id, '_scj_datum', $date );
+			$changed = true;
+		} elseif ( '-' === $get( 'datum_sidrene_cijene' ) ) {
+			update_post_meta( $id, '_scj_datum', '' );
+			$changed = true;
+		}
+		if ( '' !== $get( 'iskljuci' ) ) {
+			update_post_meta( $id, '_scj_iskljuci', self::yes_no( $get( 'iskljuci' ) ) );
+			$changed = true;
+		}
+		return $changed;
 	}
 
 	public static function handle_import() {

@@ -178,5 +178,132 @@ ok( false !== strpos( SCJ_Frontend::sc_cijena( array( 'sifra' => 'SAM-500', 'pri
 $st = scj_stavka( 'SAM-500' );
 ok( $st && '7,50 €' === $st['sidrena_tekst'] && 'Cijena na dan 2. 5. 2025.:' === $st['oznaka_sidrene'] && null === scj_stavka( 99999 ), 'scj_stavka() za predloške' );
 
+echo "== Cijene iz tuđih polja\n";
+ok( 45.0 === SCJ_Format::parse_price( '45 €' ) && 45.0 === SCJ_Format::parse_price( '45,00 EUR' ) && 45.0 === SCJ_Format::parse_price( 'od 45' ) && 45.0 === SCJ_Format::parse_price( '45,-' ), 'parse "45 €", "45,00 EUR", "od 45", "45,-"' );
+ok( 1234.5 === SCJ_Format::parse_price( '1 234,50 €' ) && 12.9 === SCJ_Format::parse_price( 'Od 12,90 eur' ) && null === SCJ_Format::parse_price( 'na upit' ), 'parse razmak u tisućicama, "Od ... eur", "na upit" = null' );
+
+echo "== Vlastiti tipovi zapisa (izvori)\n";
+SCJ_Sources::init();
+$izv = SCJ_Sources::sanitize(
+	array(
+		// Egeria: Phox Studio, tip "proizvod", cijena s PDV-om, bazna_ista (nema polja = uključeno), bazna_cijena.
+		array( 'post_type' => 'proizvod', 'tip' => 'proizvod', 'cijena' => 'cijena', 'sifra' => 'ref_broj', 'marka' => 'brend|=Egeria', 'jedinica' => '=kom', 'sidrena' => 'bazna_cijena', 'sidrena_ista' => 'bazna_ista', 'ista_prazno' => '1', 'barkod' => '=123' ),
+		array( 'post_type' => 'usluga', 'tip' => 'usluga', 'cijena' => 'cijena_usluge', 'akcijska' => 'akcija', 'jedinica' => '=sat' ),
+		array( 'post_type' => 'usluga', 'tip' => 'proizvod', 'cijena' => 'x' ),        // duplikat: odbačen
+		array( 'post_type' => 'product', 'cijena' => '_price' ),                       // WooCommerce: nije dopušten
+		array( 'post_type' => 'nepostoji', 'cijena' => 'cijena' ),
+		array( 'post_type' => 'clanak', 'tip' => 'usluga', 'cijena' => '' ),           // bez polja cijene
+		array( 'post_type' => '' ),
+	)
+);
+ok( 2 === count( $izv ) && 'proizvod' === $izv[0]['post_type'] && 'usluga' === $izv[1]['post_type'], 'sanitize: duplikat, Woo, nepostojeći tip i red bez cijene odbačeni' );
+ok( 'brend|=Egeria' === $izv[0]['marka'] && '=kom' === $izv[0]['jedinica'] && '' === $izv[0]['barkod'] && 1 === $izv[0]['ista_prazno'] && 0 === $izv[1]['ista_prazno'], 'sanitize: stalna vrijednost samo za jedinicu i marku' );
+SCJ_Settings::update( array( 'izvori' => $izv ) );
+
+$e1 = t_add_cpt( 'proizvod', 'Krema za ruke 75 ml', array( 'cijena' => '8.9', 'ref_broj' => 'EG-101' ) );                                // bazna_ista ne postoji = uključeno
+$e2 = t_add_cpt( 'proizvod', 'Sapun lavanda', array( 'cijena' => '4,50', 'bazna_ista' => '0', 'bazna_cijena' => '4.2', 'brend' => 'Lavanda d.o.o.' ) );
+$e3 = t_add_cpt( 'proizvod', 'Ulje bez cijene', array( 'bazna_ista' => '1' ) );
+$e4 = t_add_cpt( 'proizvod', 'Balzam bez bazne', array( 'cijena' => '12', 'bazna_ista' => '0' ) );
+$e5 = t_add_cpt( 'proizvod', 'Skica proizvoda', array( 'cijena' => '3' ), 'draft' );
+$e6 = t_add_cpt( 'proizvod', 'Samo za salone', array( 'cijena' => '30', '_scj_iskljuci' => '1' ) );
+$e7 = t_add_cpt( 'proizvod', 'Tonik', array( 'cijena' => '9', 'bazna_ista' => '1', 'bazna_cijena' => '7' ) );
+$d1 = SCJ_Sources::data( $e1 );
+ok( 8.9 === $d1['redovna'] && 8.9 === $d1['sidrena'] && false !== strpos( $d1['sidrena_opis'], 'bazna_ista' ), 'nema polja bazna_ista + "smatraj uključenim" -> bazna = cijena' );
+ok( 'cpt:' . $e1 === $d1['item'] && 'EG-101' === $d1['sifra'] && 'Egeria' === $d1['marka'] && 'kom' === $d1['jedinica'] && 'proizvod' === $d1['tip'], 'šifra iz ref_broj, zadana marka Egeria, jedinica =kom' );
+$d2 = SCJ_Sources::data( $e2 );
+ok( 4.5 === $d2['redovna'] && 4.2 === $d2['sidrena'] && 'Lavanda d.o.o.' === $d2['marka'] && false !== strpos( $d2['sidrena_opis'], 'bazna_cijena' ), 'bazna_ista = 0 -> bazna iz polja bazna_cijena, marka iz brend' );
+ok( null === SCJ_Sources::data( $e4 )['sidrena'] && 7.0 !== SCJ_Sources::data( $e7 )['sidrena'] && 9.0 === SCJ_Sources::data( $e7 )['sidrena'], 'bazna_ista = 0 bez bazne = nema; = 1 zanemaruje bazna_cijena' );
+ok( 'proizvod-' . $e3 === SCJ_Sources::data( $e3 )['sifra'] && null === SCJ_Sources::data( $e3 )['trenutna'], 'bez šifre: proizvod-ID; bez cijene: trenutna = null' );
+ok( '2026-09-10' === $d1['datum'], 'zadani datum 10. 9. 2026.' );
+$izv2 = $izv;
+$izv2[0]['ista_prazno'] = 0;
+SCJ_Settings::update( array( 'izvori' => $izv2 ) );
+ok( 4.2 !== SCJ_Sources::data( $e1 )['sidrena'] && null === SCJ_Sources::data( $e1 )['sidrena'], 'bez "smatraj uključenim": nema polja = bazna iz bazna_cijena (ovdje prazna)' );
+SCJ_Settings::update( array( 'izvori' => $izv ) );
+
+$s1 = t_add_cpt( 'usluga', 'Masaža 60 min', array( 'cijena_usluge' => '50,00 €', 'akcija' => '40', '_scj_sidrena' => '50' ), 'publish', '2026-01-01 00:00:00', 2 );
+$s2 = t_add_cpt( 'usluga', 'Pedikura', array( 'cijena_usluge' => 'od 25', '_scj_datum' => '2026-10-01' ), 'publish', '2026-01-01 00:00:00', 1 );
+$ds = SCJ_Sources::data( $s1 );
+ok( $ds['na_akciji'] && 40.0 === $ds['trenutna'] && 50.0 === $ds['redovna'] && 50.0 === $ds['sidrena'] && 'Akcija' === $ds['akcija_naziv'] && 'sat' === $ds['jedinica'], 'usluga: "50,00 €", akcijska, bazna iz pluginova polja' );
+ok( 25.0 === SCJ_Sources::data( $s2 )['trenutna'] && '2026-10-01' === SCJ_Sources::data( $s2 )['datum'], 'usluga: "od 25" i vlastiti datum' );
+ok( array( $e4, $e1, $e6, $e2, $e7, $e3 ) === SCJ_Sources::ids( 'proizvod' ) && 2 === count( SCJ_Sources::ids( null, 'usluga' ) ), 'ids(): samo objavljeni, po nazivu, filtriranje po tipu zapisa i vrsti' );
+
+$st = SCJ_Sources::stats();
+ok( array( 'ukupno' => 6, 'bez_cijene' => 1, 'bez_bazne' => 1, 'iskljuceno' => 1 ) === $st['proizvod'], 'Status: 6 zapisa, 1 bez cijene, 1 bez bazne, 1 isključen' );
+
+delete_transient( 'scj_lock' );
+sleep( 1 );
+SCJ_Exporter::publish( 'izvori' );
+$pc = file_get_contents( $GLOBALS['T_UP'] . '/cjenici/' . SCJ_Exporter::current( 'proizvodi', 'csv' )['name'] );
+$uc = file_get_contents( $GLOBALS['T_UP'] . '/cjenici/' . SCJ_Exporter::current( 'usluge', 'csv' )['name'] );
+echo $pc;
+$prow = array();
+foreach ( array_slice( array_filter( explode( "\n", $pc ) ), 1 ) as $l ) { $r = str_getcsv( $l, ';', '"', '' ); $prow[ $r[0] ] = $r; }
+ok( isset( $prow['Krema za ruke 75 ml'], $prow['Sapun lavanda'], $prow['Balzam bez bazne'], $prow['Tonik'] ) && ! isset( $prow['Ulje bez cijene'] ) && ! isset( $prow['Skica proizvoda'] ) && ! isset( $prow['Samo za salone'] ), 'cjenik: bez zapisa bez cijene, skice i isključenog' );
+ok( array( 'Krema za ruke 75 ml', 'EG-101', 'Egeria', '', 'kom', '8,90', 'ne', '8,90', '', '', '8,90' ) === $prow['Krema za ruke 75 ml'], 'redak proizvoda iz tuđeg tipa: šifra, marka, jedinica, bazna = cijena' );
+ok( '4,20' === $prow['Sapun lavanda'][10] && '' === $prow['Balzam bez bazne'][10], 'bazna iz polja / prazna' );
+ok( false !== strpos( $uc, "\"Masaža 60 min\";40,00;da;50,00" ) || false !== strpos( $uc, "Masaža 60 min;40,00;da;50,00" ), 'cjenik usluga: usluga iz tuđeg tipa na akciji' );
+ok( 4.5 === (float) SCJ_History::last( 'cpt:' . $e2 )->price, 'objava bilježi povijest pod ključem cpt:ID' );
+
+echo "== Promjena polja -> povijest i objava\n";
+unset( $GLOBALS['T_CRON']['scj_publish_now'] );
+update_post_meta( $e2, 'cijena', '3,90' );
+update_post_meta( $e2, 'naslov_seo', 'nebitno' );
+SCJ_Sources::process_dirty();
+ok( 3.9 === (float) SCJ_History::last( 'cpt:' . $e2 )->price && wp_next_scheduled( 'scj_publish_now' ), 'nova cijena u povijesti, objava zakazana' );
+unset( $GLOBALS['T_CRON']['scj_publish_now'] );
+update_post_meta( $e2, 'naslov_seo', 'opet' );
+SCJ_Sources::process_dirty();
+ok( ! wp_next_scheduled( 'scj_publish_now' ), 'polje koje nije u mapi ne pokreće objavu' );
+update_post_meta( $s1, 'akcija', '' );
+SCJ_Sources::process_dirty();
+$h = SCJ_History::last( 'cpt:' . $s1 );
+ok( 50.0 === (float) $h->price && 50.0 === (float) $h->regular, 'kraj akcije zabilježen' );
+
+echo "== Automatska bazna cijena za nove zapise\n";
+$n1 = t_add_cpt( 'usluga', 'Nova usluga', array( 'cijena_usluge' => '30' ), 'publish', gmdate( 'Y-m-d H:i:s' ) );
+$n2 = t_add_cpt( 'usluga', 'Stara usluga', array( 'cijena_usluge' => '20' ), 'publish', '2026-05-01 10:00:00' );
+$n3 = t_add_cpt( 'proizvod', 'Novi proizvod Egeria', array( 'cijena' => '15' ), 'publish', gmdate( 'Y-m-d H:i:s' ) );
+$n4 = t_add_cpt( 'usluga', 'Nova bez cijene', array(), 'publish', gmdate( 'Y-m-d H:i:s' ) );
+foreach ( array( $n1, $n2, $n3, $n4 ) as $nid ) { SCJ_Sources::on_save( $nid, get_post( $nid ) ); }
+SCJ_Sources::process_dirty();
+ok( '30' === get_post_meta( $n1, '_scj_sidrena' ) && wp_date( 'Y-m-d' ) === get_post_meta( $n1, '_scj_datum' ), 'nova usluga: bazna = cijena, datum = danas' );
+ok( '' === get_post_meta( $n2, '_scj_sidrena' ) && '' === get_post_meta( $n4, '_scj_sidrena' ), 'stara usluga i usluga bez cijene: bez automatske bazne' );
+ok( '' === get_post_meta( $n3, '_scj_sidrena' ) && wp_date( 'Y-m-d' ) === get_post_meta( $n3, '_scj_datum' ) && 15.0 === SCJ_Sources::data( $n3 )['sidrena'], 'bazna iz polja stranice: upisuje se samo datum' );
+
+echo "== Kratki kodovi i scj_stavka() za tuđe tipove\n";
+ok( false !== strpos( SCJ_Frontend::sc_cijena( array( 'id' => $e2, 'prikaz' => 'sidrena' ) ), 'Cijena na dan 10. 9. 2026.: 4,20 €' ), 'kratki kod po ID-u' );
+ok( false !== strpos( SCJ_Frontend::sc_cijena( array( 'sifra' => 'EG-101', 'prikaz' => 'sidrena' ) ), '8,90 €' ) && false !== strpos( SCJ_Frontend::sc_cijena( array( 'sifra' => 'proizvod-' . $e4, 'prikaz' => 'cijena' ) ), '12,00 €' ), 'kratki kod po šifri (polje i zadana proizvod-ID)' );
+$GLOBALS['T_CURRENT'] = $e1;
+ok( false !== strpos( SCJ_Frontend::sc_cijena( array( 'prikaz' => 'sidrena' ) ), '8,90 €' ), 'bez id-a: trenutni zapis u petlji' );
+$GLOBALS['T_CURRENT'] = $u1;
+ok( '' === SCJ_Frontend::sc_cijena( array( 'prikaz' => 'sidrena' ) ), 'bez id-a na stavci/stranici koja nije izvor: prazno' );
+unset( $GLOBALS['T_CURRENT'] );
+$tab = SCJ_Frontend::sc_cjenik( array( 'izvor' => 'usluga' ) );
+ok( false !== strpos( $tab, 'Pedikura' ) && false !== strpos( $tab, 'Masaža' ) && false === strpos( $tab, 'Šišanje' ) && strpos( $tab, 'Pedikura' ) < strpos( $tab, 'Masaža' ), '[sidrena_cjenik izvor="usluga"]: samo taj tip, po redoslijedu' );
+$all = SCJ_Frontend::sc_cjenik( array( 'vrsta' => 'usluge' ) );
+ok( false !== strpos( $all, 'Šišanje' ) && false !== strpos( $all, 'Pedikura' ) && false === strpos( $all, 'Krema' ), '[sidrena_cjenik vrsta="usluge"]: stavke i usluge iz tuđih tipova' );
+$sx = scj_stavka( 'EG-101' );
+ok( $sx && '8,90 €' === $sx['sidrena_tekst'] && 'cpt:' . $e1 === $sx['item'], 'scj_stavka() po šifri zapisa' );
+
+echo "== Alati: popuni, uvoz\n";
+$f = SCJ_Tools::fill_missing( true );
+ok( 2 === $f['izvori'], 'popuni (proba): 2 usluge s cijenom bez bazne; proizvodi s baznom iz polja stranice se ne broje' );
+SCJ_Tools::fill_missing( false );
+ok( '25' === get_post_meta( $s2, '_scj_sidrena' ) && '' === get_post_meta( $e4, '_scj_sidrena' ), 'popuni upisuje samo u pluginovo polje' );
+$csvf = $GLOBALS['T_UP'] . '/uvoz.csv';
+file_put_contents( $csvf, "vrsta;id;sifra;sidrena_cijena;datum_sidrene_cijene;iskljuci\ncpt;$s2;;22,50;10. 9. 2026.;\ncpt;;EG-101;9,99;;\ncpt;;NEMA;1;;\n;$e4;;5;2026-10-02;da\n" );
+$r = SCJ_Tools::import_file( $csvf );
+ok( '22.5' === get_post_meta( $s2, '_scj_sidrena' ) && '2026-09-10' === get_post_meta( $s2, '_scj_datum' ), 'uvoz cpt retka: bazna i datum' );
+ok( 2 === $r['ok'] && 1 === $r['skip'] && 3 === count( $r['errors'] ) && false !== strpos( implode( ' ', $r['errors'] ), 'promijenite je na zapisu' ), 'uvoz: bazna iz polja stranice se ne prepisuje, nepoznata šifra javlja grešku' );
+ok( '2026-10-02' === get_post_meta( $e4, '_scj_datum' ) && '1' === get_post_meta( $e4, '_scj_iskljuci' ) && '' === get_post_meta( $e4, '_scj_sidrena' ), 'uvoz po id-u bez vrste: datum i isključenje, bazna iz polja ostaje' );
+
+echo "== Zapis promjena bazne cijene iz polja stranice\n";
+update_option( 'scj_anchor_log', array() );
+SCJ_Anchor_Log::before_update( 0, $e2, 'bazna_cijena', '4.0' );
+SCJ_Anchor_Log::before_update( 0, $e2, 'cijena', '1' );
+$al = get_option( 'scj_anchor_log' );
+ok( 1 === count( $al ) && 'sidrena' === $al[0]['k'] && '4.2' === $al[0]['old'], 'izmjena polja bazna_cijena se bilježi, cijena ne' );
+
 echo "\n" . ( $fails ? "NEUSPJELO: $fails" : "SVE PROŠLO" ) . "\n";
 exit( $fails ? 1 : 0 );

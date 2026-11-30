@@ -4,14 +4,15 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Prikaz na stranici: stil i kratki kodovi za cjenike bez WooCommercea.
  *
- * [sidrena_cjenik vrsta="usluge" grupa="slug"]  tablica stavki
- * [sidrena_cijena id="123"]                      stavka cjenika ili WooCommerce proizvod (ID, ili sifra="..." / SKU;
- *                                                bez id-a i šifre: trenutni proizvod u petlji)
+ * [sidrena_cjenik vrsta="usluge" grupa="slug"]  tablica stavki i zapisa vlastitih tipova (izvor="usluga" = samo
+ *                                                zapisi tog tipa; grupa vrijedi samo za stavke)
+ * [sidrena_cijena id="123"]                      stavka cjenika, zapis vlastitog tipa ili WooCommerce proizvod (ID, ili
+ *                                                sifra="..." / SKU; bez id-a i šifre: trenutni proizvod ili zapis u petlji)
  *   prikaz="sve|cijena|sidrena|najniza"          što ispisati; "sidrena" ide ispod postojeće cijene na stranici
  *   oznaka="Tekst {datum}:"                      vlastiti tekst ispred iznosa; oznaka="" = samo iznos
  * [sidrena_arhiva]                               poveznice na objavljene CSV/XML cjenike
  *
- * PHP (predlošci): scj_stavka( 123|'SIFRA' ) za stavke, scj_proizvod( $product|ID|'SKU' ) za Woo proizvode.
+ * PHP (predlošci): scj_stavka( 123|'SIFRA' ) za stavke i zapise vlastitih tipova, scj_proizvod( $product|ID|'SKU' ) za Woo.
  */
 class SCJ_Frontend {
 
@@ -84,30 +85,40 @@ class SCJ_Frontend {
 			array(
 				'vrsta' => 'sve',
 				'grupa' => '',
+				'izvor' => '',
 			),
 			$atts,
 			'sidrena_cjenik'
 		);
-		$tip  = 'usluge' === $atts['vrsta'] ? 'usluga' : ( 'proizvodi' === $atts['vrsta'] ? 'proizvod' : null );
-		$ids  = SCJ_Items::ids( $tip );
-		if ( $atts['grupa'] ) {
-			$ids = array_values(
-				array_filter(
-					$ids,
-					function ( $id ) use ( $atts ) {
-						return has_term( array_map( 'trim', explode( ',', $atts['grupa'] ) ), SCJ_Items::TAX, $id );
-					}
-				)
-			);
+		$tip   = 'usluge' === $atts['vrsta'] ? 'usluga' : ( 'proizvodi' === $atts['vrsta'] ? 'proizvod' : null );
+		$izvor = sanitize_key( (string) $atts['izvor'] );
+		$data  = array();
+		if ( '' === $izvor ) {
+			$ids = SCJ_Items::ids( $tip );
+			if ( $atts['grupa'] ) {
+				$ids = array_values(
+					array_filter(
+						$ids,
+						function ( $id ) use ( $atts ) {
+							return has_term( array_map( 'trim', explode( ',', $atts['grupa'] ) ), SCJ_Items::TAX, $id );
+						}
+					)
+				);
+			}
+			foreach ( $ids as $id ) {
+				$data[] = SCJ_Items::data( $id );
+			}
 		}
-		if ( ! $ids ) {
-			return '';
+		// Grupe postoje samo na stavkama; zapisi vlastitih tipova biraju se atributom izvor.
+		if ( '' !== $izvor || ! $atts['grupa'] ) {
+			foreach ( SCJ_Sources::ids( '' === $izvor ? null : $izvor, $tip ) as $id ) {
+				$data[] = SCJ_Sources::data( $id );
+			}
 		}
 
 		$rows  = array();
 		$dates = array();
-		foreach ( $ids as $id ) {
-			$d = SCJ_Items::data( $id );
+		foreach ( $data as $d ) {
 			if ( ! $d || $d['iskljuci'] || null === $d['trenutna'] ) {
 				continue;
 			}
@@ -152,7 +163,7 @@ class SCJ_Frontend {
 		if ( $product ) {
 			return self::sc_proizvod( $product, $atts );
 		}
-		$d = SCJ_Items::find( $atts['id'], $atts['sifra'] );
+		$d = self::find( $atts['id'], $atts['sifra'] );
 		if ( ! $d || null === $d['trenutna'] ) {
 			return '';
 		}
@@ -177,6 +188,20 @@ class SCJ_Frontend {
 			$out .= self::line( 'scj-sidrena', self::label( $atts['oznaka'], SCJ_Format::anchor_label( $d['datum'] ), $d['datum'] ), $d['sidrena'] );
 		}
 		return $out . '</span>';
+	}
+
+	/**
+	 * Stavka cjenika ili zapis vlastitog tipa po ID-ju ili šifri; bez oba trenutni zapis u petlji (ako je izvor).
+	 */
+	public static function find( $id = 0, $sifra = '' ) {
+		$d = SCJ_Items::find( $id, $sifra );
+		if ( $d ) {
+			return $d;
+		}
+		if ( ! (int) $id && '' === trim( (string) $sifra ) ) {
+			$id = function_exists( 'get_the_ID' ) ? (int) get_the_ID() : 0;
+		}
+		return SCJ_Sources::find( $id, $sifra );
 	}
 
 	/**
@@ -243,7 +268,7 @@ class SCJ_Frontend {
 
 if ( ! function_exists( 'scj_stavka' ) ) {
 	/**
-	 * Podaci stavke cjenika za predloške: scj_stavka( 123 ) ili scj_stavka( 'SIFRA' ).
+	 * Podaci stavke cjenika ili zapisa vlastitog tipa za predloške: scj_stavka( 123 ) ili scj_stavka( 'SIFRA' ).
 	 *
 	 * Uz polja iz SCJ_Items::data() vraća 'najniza' (kod akcije) i gotove tekstove
 	 * 'oznaka_sidrene' ("Cijena na dan 10. 9. 2026.:"), 'sidrena_tekst' i 'cijena_tekst' ("45,00 €").
@@ -252,7 +277,7 @@ if ( ! function_exists( 'scj_stavka' ) ) {
 	 * @return array|null
 	 */
 	function scj_stavka( $id_or_sifra ) {
-		$d = is_numeric( $id_or_sifra ) ? SCJ_Items::find( (int) $id_or_sifra ) : SCJ_Items::find( 0, (string) $id_or_sifra );
+		$d = is_numeric( $id_or_sifra ) ? SCJ_Frontend::find( (int) $id_or_sifra ) : SCJ_Frontend::find( 0, (string) $id_or_sifra );
 		if ( ! $d ) {
 			return null;
 		}

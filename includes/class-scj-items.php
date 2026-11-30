@@ -207,6 +207,43 @@ class SCJ_Items {
 		);
 	}
 
+	/**
+	 * Stil okvira s poljima (stavke i vlastiti tipovi zapisa).
+	 */
+	public static function box_css() {
+		echo '<style>
+			.scj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px 20px}
+			.scj-grid label{display:block;font-weight:600;margin-bottom:4px}
+			.scj-grid input[type=text],.scj-grid select{width:100%}
+			.scj-grid .desc{display:block;color:#646970;font-size:12px;margin-top:3px}
+			.scj-sep{margin:18px 0 10px;border-top:1px solid #dcdcde;padding-top:12px;font-weight:600}
+		</style>';
+	}
+
+	/**
+	 * Vrijednost iz obrasca: 'price' (broj ili ''), 'date' (Y-m-d ili ''), inače običan tekst.
+	 */
+	public static function clean( $raw, $type ) {
+		$raw = trim( (string) $raw );
+		if ( 'price' === $type ) {
+			$p = SCJ_Format::parse_price( $raw );
+			return null === $p ? '' : (string) $p;
+		}
+		if ( 'date' === $type ) {
+			return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $raw ) ? $raw : '';
+		}
+		return sanitize_text_field( $raw );
+	}
+
+	/**
+	 * Je li zapis objavljen nakon referentnog dana (lokalno vrijeme), tj. nije bio u ponudi tog dana.
+	 */
+	public static function published_after( WP_Post $post, $ref_ymd ) {
+		$published = '0000-00-00 00:00:00' === $post->post_date_gmt ? time() : strtotime( $post->post_date_gmt . ' UTC' );
+		$ref_end   = new DateTimeImmutable( $ref_ymd . ' 23:59:59', wp_timezone() );
+		return $published > $ref_end->getTimestamp();
+	}
+
 	public static function render_box( $post ) {
 		wp_nonce_field( 'scj_stavka_save', 'scj_stavka_nonce' );
 		$d     = self::data( $post );
@@ -216,14 +253,8 @@ class SCJ_Items {
 		$tip   = get_post_meta( $post->ID, '_scj_tip', true );
 		$tip   = $tip ? $tip : 'usluga';
 		$sdate = SCJ_Format::date_hr( (string) SCJ_Settings::get( 'sidreni_datum' ) );
+		self::box_css();
 		?>
-		<style>
-			.scj-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:12px 20px}
-			.scj-grid label{display:block;font-weight:600;margin-bottom:4px}
-			.scj-grid input[type=text],.scj-grid select{width:100%}
-			.scj-grid .desc{color:#646970;font-size:12px;margin-top:3px}
-			.scj-sep{margin:18px 0 10px;border-top:1px solid #dcdcde;padding-top:12px;font-weight:600}
-		</style>
 		<div class="scj-grid">
 			<p><label for="scj_tip">Vrsta</label>
 				<select name="scj[tip]" id="scj_tip">
@@ -237,7 +268,7 @@ class SCJ_Items {
 				<span class="desc">Redovna cijena na dan <?php echo esc_html( $sdate ); ?>, bez akcije i posebnih uvjeta (loyalty, popust za umirovljenike...). Kasnije izmjene se bilježe. <a href="#" id="scj_copy_price">Kopiraj trenutnu cijenu</a></span></p>
 			<p><label for="scj_datum">Datum sidrene cijene</label>
 				<input type="date" name="scj[datum]" id="scj_datum" value="<?php echo $f( 'datum' ); // phpcs:ignore ?>">
-				<span class="desc">Prazno = <?php echo esc_html( $sdate ); ?>. Za stavke koje nisu postojale tog dana upišite datum prve ponude<?php echo SCJ_Settings::get( 'auto_nova_sidrena' ) ? ' (nova stavka ga dobije automatski pri objavi ako je sidrena cijena prazna)' : ''; ?>.</span></p>
+				<span class="desc">Prazno = <?php echo esc_html( $sdate ); ?> Za stavke koje nisu postojale tog dana upišite datum prve ponude<?php echo SCJ_Settings::get( 'auto_nova_sidrena' ) ? ' (nova stavka ga dobije automatski pri objavi ako je sidrena cijena prazna)' : ''; ?>.</span></p>
 			<p><label for="scj_jedinica">Jedinica mjere</label>
 				<input type="text" name="scj[jedinica]" id="scj_jedinica" value="<?php echo $f( 'jedinica' ); // phpcs:ignore ?>" placeholder="sat, m², kom, kg">
 				<span class="desc">Za usluge je dobro navesti jedinicu i u nazivu (npr. "Radni sat servisera"). Usluga bez unaprijed određene cijene: unesite elemente od kojih se cijena računa (sat rada, m²...) kao zasebne stavke.</span></p>
@@ -326,13 +357,8 @@ class SCJ_Items {
 			$raw = isset( $in[ $key ] ) ? trim( (string) $in[ $key ] ) : '';
 			if ( is_array( $type ) ) {
 				$val = in_array( $raw, $type, true ) ? $raw : $type[0];
-			} elseif ( 'price' === $type ) {
-				$p   = SCJ_Format::parse_price( $raw );
-				$val = null === $p ? '' : (string) $p;
-			} elseif ( 'date' === $type ) {
-				$val = preg_match( '/^\d{4}-\d{2}-\d{2}$/', $raw ) ? $raw : '';
 			} else {
-				$val = sanitize_text_field( $raw );
+				$val = self::clean( $raw, $type );
 			}
 			update_post_meta( $post_id, '_scj_' . $key, $val );
 		}
@@ -370,9 +396,7 @@ class SCJ_Items {
 		if ( '' === $cijena ) {
 			return;
 		}
-		$published = '0000-00-00 00:00:00' === $post->post_date_gmt ? time() : strtotime( $post->post_date_gmt . ' UTC' );
-		$ref_end   = new DateTimeImmutable( SCJ_Settings::get( 'sidreni_datum' ) . ' 23:59:59', wp_timezone() );
-		if ( $published <= $ref_end->getTimestamp() ) {
+		if ( ! self::published_after( $post, (string) SCJ_Settings::get( 'sidreni_datum' ) ) ) {
 			return;
 		}
 		update_post_meta( $post->ID, '_scj_sidrena', $cijena );

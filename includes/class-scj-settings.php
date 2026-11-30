@@ -42,6 +42,9 @@ class SCJ_Settings {
 			'jedinica_zadana'      => 'kom',
 			'virtualni_kao_usluge' => 0,
 
+			// Vlastiti tipovi zapisa kao izvor cijena (SCJ_Sources).
+			'izvori'               => array(),
+
 			// Objava.
 			'formati'              => array( 'csv', 'xml' ),
 			// Rano: WP-Cron se pokreće tek posjetom, pa bilo koji posjet (i bot) između 1 i 8 sati objavi cjenik.
@@ -131,6 +134,7 @@ class SCJ_Settings {
 		$out['formati'] = $formati ? array_values( $formati ) : array( 'csv' );
 
 		$out['stare_kategorije'] = isset( $input['stare_kategorije'] ) ? array_map( 'absint', (array) $input['stare_kategorije'] ) : array();
+		$out['izvori']           = isset( $input['izvori'] ) ? SCJ_Sources::sanitize( $input['izvori'] ) : $d['izvori'];
 
 		if ( empty( $out['cron_kljuc'] ) ) {
 			$out['cron_kljuc'] = wp_generate_password( 24, false, false );
