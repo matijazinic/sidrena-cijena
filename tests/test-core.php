@@ -186,8 +186,8 @@ echo "== Vlastiti tipovi zapisa (izvori)\n";
 SCJ_Sources::init();
 $izv = SCJ_Sources::sanitize(
 	array(
-		// Egeria: Phox Studio, tip "proizvod", cijena s PDV-om, bazna_ista (nema polja = uključeno), bazna_cijena.
-		array( 'post_type' => 'proizvod', 'tip' => 'proizvod', 'cijena' => 'cijena', 'sifra' => 'ref_broj', 'marka' => 'brend|=Egeria', 'jedinica' => '=kom', 'sidrena' => 'bazna_cijena', 'sidrena_ista' => 'bazna_ista', 'ista_prazno' => '1', 'barkod' => '=123' ),
+		// Egeria: Phox Studio, tip "proizvod", cijena s PDV-om, bazna u polju bazna_cijena, prijevodi s _pt_source.
+		array( 'post_type' => 'proizvod', 'tip' => 'proizvod', 'cijena' => 'cijena', 'sifra' => 'ref_broj', 'marka' => 'brend|=Egeria', 'jedinica' => '=kom', 'sidrena' => 'bazna_cijena', 'preskoci' => '_pt_source', 'barkod' => '=123', 'sidrena_ista' => 'bazna_ista' ),
 		array( 'post_type' => 'usluga', 'tip' => 'usluga', 'cijena' => 'cijena_usluge', 'akcijska' => 'akcija', 'jedinica' => '=sat' ),
 		array( 'post_type' => 'usluga', 'tip' => 'proizvod', 'cijena' => 'x' ),        // duplikat: odbačen
 		array( 'post_type' => 'product', 'cijena' => '_price' ),                       // WooCommerce: nije dopušten
@@ -197,29 +197,27 @@ $izv = SCJ_Sources::sanitize(
 	)
 );
 ok( 2 === count( $izv ) && 'proizvod' === $izv[0]['post_type'] && 'usluga' === $izv[1]['post_type'], 'sanitize: duplikat, Woo, nepostojeći tip i red bez cijene odbačeni' );
-ok( 'brend|=Egeria' === $izv[0]['marka'] && '=kom' === $izv[0]['jedinica'] && '' === $izv[0]['barkod'] && 1 === $izv[0]['ista_prazno'] && 0 === $izv[1]['ista_prazno'], 'sanitize: stalna vrijednost samo za jedinicu i marku' );
+ok( 'brend|=Egeria' === $izv[0]['marka'] && '=kom' === $izv[0]['jedinica'] && '' === $izv[0]['barkod'] && '_pt_source' === $izv[0]['preskoci'] && ! isset( $izv[0]['sidrena_ista'] ), 'sanitize: stalna vrijednost samo za jedinicu i marku, nema više "ista kao cijena"' );
 SCJ_Settings::update( array( 'izvori' => $izv ) );
 
-$e1 = t_add_cpt( 'proizvod', 'Krema za ruke 75 ml', array( 'cijena' => '8.9', 'ref_broj' => 'EG-101' ) );                                // bazna_ista ne postoji = uključeno
-$e2 = t_add_cpt( 'proizvod', 'Sapun lavanda', array( 'cijena' => '4,50', 'bazna_ista' => '0', 'bazna_cijena' => '4.2', 'brend' => 'Lavanda d.o.o.' ) );
-$e3 = t_add_cpt( 'proizvod', 'Ulje bez cijene', array( 'bazna_ista' => '1' ) );
-$e4 = t_add_cpt( 'proizvod', 'Balzam bez bazne', array( 'cijena' => '12', 'bazna_ista' => '0' ) );
+$e1 = t_add_cpt( 'proizvod', 'Krema za ruke 75 ml', array( 'cijena' => '8.9', 'bazna_cijena' => '8.9', 'ref_broj' => 'EG-101' ) );
+$e2 = t_add_cpt( 'proizvod', 'Sapun lavanda', array( 'cijena' => '4,50', 'bazna_cijena' => '4.2', 'brend' => 'Lavanda d.o.o.' ) );
+$e3 = t_add_cpt( 'proizvod', 'Ulje bez cijene', array( 'bazna_cijena' => '' ) );
+$e4 = t_add_cpt( 'proizvod', 'Balzam bez bazne', array( 'cijena' => '12', 'bazna_cijena' => '' ) );
 $e5 = t_add_cpt( 'proizvod', 'Skica proizvoda', array( 'cijena' => '3' ), 'draft' );
-$e6 = t_add_cpt( 'proizvod', 'Samo za salone', array( 'cijena' => '30', '_scj_iskljuci' => '1' ) );
-$e7 = t_add_cpt( 'proizvod', 'Tonik', array( 'cijena' => '9', 'bazna_ista' => '1', 'bazna_cijena' => '7' ) );
+$e6 = t_add_cpt( 'proizvod', 'Samo za salone', array( 'cijena' => '30', 'bazna_cijena' => '30', '_scj_iskljuci' => '1' ) );
+$e7 = t_add_cpt( 'proizvod', 'Tonik', array( 'cijena' => '9', 'bazna_cijena' => '7' ) );
+$t1 = t_add_cpt( 'proizvod', 'Hand cream 75 ml', array( 'cijena' => '8.9', 'bazna_cijena' => '8.9', 'ref_broj' => 'EG-101', '_pt_source' => (string) $e1 ) );
 $d1 = SCJ_Sources::data( $e1 );
-ok( 8.9 === $d1['redovna'] && 8.9 === $d1['sidrena'] && false !== strpos( $d1['sidrena_opis'], 'bazna_ista' ), 'nema polja bazna_ista + "smatraj uključenim" -> bazna = cijena' );
+ok( 8.9 === $d1['redovna'] && 8.9 === $d1['sidrena'] && false !== strpos( $d1['sidrena_opis'], 'bazna_cijena' ), 'bazna iz polja bazna_cijena' );
 ok( 'cpt:' . $e1 === $d1['item'] && 'EG-101' === $d1['sifra'] && 'Egeria' === $d1['marka'] && 'kom' === $d1['jedinica'] && 'proizvod' === $d1['tip'], 'šifra iz ref_broj, zadana marka Egeria, jedinica =kom' );
 $d2 = SCJ_Sources::data( $e2 );
-ok( 4.5 === $d2['redovna'] && 4.2 === $d2['sidrena'] && 'Lavanda d.o.o.' === $d2['marka'] && false !== strpos( $d2['sidrena_opis'], 'bazna_cijena' ), 'bazna_ista = 0 -> bazna iz polja bazna_cijena, marka iz brend' );
-ok( null === SCJ_Sources::data( $e4 )['sidrena'] && 7.0 !== SCJ_Sources::data( $e7 )['sidrena'] && 9.0 === SCJ_Sources::data( $e7 )['sidrena'], 'bazna_ista = 0 bez bazne = nema; = 1 zanemaruje bazna_cijena' );
+ok( 4.5 === $d2['redovna'] && 4.2 === $d2['sidrena'] && 'Lavanda d.o.o.' === $d2['marka'], 'bazna iz polja, marka iz brend' );
+ok( null === SCJ_Sources::data( $e4 )['sidrena'] && 7.0 === SCJ_Sources::data( $e7 )['sidrena'] && 9.0 === SCJ_Sources::data( $e7 )['redovna'], 'prazna bazna = nema (bez zamjene cijenom); bazna ostaje kad se cijena promijeni' );
 ok( 'proizvod-' . $e3 === SCJ_Sources::data( $e3 )['sifra'] && null === SCJ_Sources::data( $e3 )['trenutna'], 'bez šifre: proizvod-ID; bez cijene: trenutna = null' );
 ok( '2026-09-10' === $d1['datum'], 'zadani datum 10. 9. 2026.' );
-$izv2 = $izv;
-$izv2[0]['ista_prazno'] = 0;
-SCJ_Settings::update( array( 'izvori' => $izv2 ) );
-ok( 4.2 !== SCJ_Sources::data( $e1 )['sidrena'] && null === SCJ_Sources::data( $e1 )['sidrena'], 'bez "smatraj uključenim": nema polja = bazna iz bazna_cijena (ovdje prazna)' );
-SCJ_Settings::update( array( 'izvori' => $izv ) );
+ok( SCJ_Sources::skipped( $t1, $izv[0] ) && ! SCJ_Sources::skipped( $e1, $izv[0] ) && ! in_array( $t1, SCJ_Sources::ids( 'proizvod' ), true ), 'prijevod (_pt_source) se preskače' );
+ok( $e1 === SCJ_Sources::id_by_sifra( 'EG-101' ) && 8.9 === SCJ_Sources::find( $t1 )['sidrena'], 'šifra vodi na izvorni zapis; prijevod po ID-u i dalje daje cijenu za prikaz' );
 
 $s1 = t_add_cpt( 'usluga', 'Masaža 60 min', array( 'cijena_usluge' => '50,00 €', 'akcija' => '40', '_scj_sidrena' => '50' ), 'publish', '2026-01-01 00:00:00', 2 );
 $s2 = t_add_cpt( 'usluga', 'Pedikura', array( 'cijena_usluge' => 'od 25', '_scj_datum' => '2026-10-01' ), 'publish', '2026-01-01 00:00:00', 1 );
@@ -265,11 +263,18 @@ $n1 = t_add_cpt( 'usluga', 'Nova usluga', array( 'cijena_usluge' => '30' ), 'pub
 $n2 = t_add_cpt( 'usluga', 'Stara usluga', array( 'cijena_usluge' => '20' ), 'publish', '2026-05-01 10:00:00' );
 $n3 = t_add_cpt( 'proizvod', 'Novi proizvod Egeria', array( 'cijena' => '15' ), 'publish', gmdate( 'Y-m-d H:i:s' ) );
 $n4 = t_add_cpt( 'usluga', 'Nova bez cijene', array(), 'publish', gmdate( 'Y-m-d H:i:s' ) );
+$n5 = t_add_cpt( 'proizvod', 'Postojeći Egeria proizvod', array( 'cijena' => '20', 'bazna_cijena' => '20' ), 'publish', gmdate( 'Y-m-d H:i:s', time() - 30 * 86400 ) );
+update_post_meta( $n3, 'bazna_cijena', '15' ); // Stranica kod prve objave kopira cijenu u bazna_cijena.
+update_post_meta( $n5, 'cijena', '22' );         // Bazna je postojala prije plugina; mijenja se samo cijena.
 foreach ( array( $n1, $n2, $n3, $n4 ) as $nid ) { SCJ_Sources::on_save( $nid, get_post( $nid ) ); }
 SCJ_Sources::process_dirty();
 ok( '30' === get_post_meta( $n1, '_scj_sidrena' ) && wp_date( 'Y-m-d' ) === get_post_meta( $n1, '_scj_datum' ), 'nova usluga: bazna = cijena, datum = danas' );
 ok( '' === get_post_meta( $n2, '_scj_sidrena' ) && '' === get_post_meta( $n4, '_scj_sidrena' ), 'stara usluga i usluga bez cijene: bez automatske bazne' );
 ok( '' === get_post_meta( $n3, '_scj_sidrena' ) && wp_date( 'Y-m-d' ) === get_post_meta( $n3, '_scj_datum' ) && 15.0 === SCJ_Sources::data( $n3 )['sidrena'], 'bazna iz polja stranice: upisuje se samo datum' );
+ok( '' === get_post_meta( $n5, '_scj_datum' ) && 20.0 === SCJ_Sources::data( $n5 )['sidrena'] && '2026-09-10' === SCJ_Sources::data( $n5 )['datum'], 'bazna iz polja koja je postojala prije: datum se ne dira kod kasnije izmjene' );
+update_post_meta( $t1, 'cijena', '9.5' );
+SCJ_Sources::process_dirty();
+ok( null === SCJ_History::last( 'cpt:' . $t1 ), 'prijevod se ne bilježi u povijest' );
 
 echo "== Kratki kodovi i scj_stavka() za tuđe tipove\n";
 ok( false !== strpos( SCJ_Frontend::sc_cijena( array( 'id' => $e2, 'prikaz' => 'sidrena' ) ), 'Cijena na dan 10. 9. 2026.: 4,20 €' ), 'kratki kod po ID-u' );

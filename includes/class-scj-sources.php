@@ -12,8 +12,10 @@ defined( 'ABSPATH' ) || exit;
  * Polje u mapi može biti meta ključ ("cijena"), stalna vrijednost ("=kom", samo za jedinicu i marku) ili niz
  * zamjena odvojen s "|" ("brend|=Egeria": polje brend, a ako je prazno, Egeria).
  *
- * Bazna cijena: iz pluginova polja _scj_sidrena ili iz postojećeg polja stranice ("sidrena"). Uz to može postojati
- * polje "ista kao cijena" ("sidrena_ista", npr. ACF true_false): uključeno = bazna cijena je redovna cijena.
+ * Bazna cijena: iz pluginova polja _scj_sidrena ili iz postojećeg polja stranice ("sidrena"). Prazno polje stranice
+ * znači da bazne cijene nema (nema zamjene trenutnom cijenom: bazna se ne smije mijenjati s cijenom).
+ *
+ * "preskoci": zapisi kojima je neko od tih polja popunjeno ne ulaze u cjenik (npr. prijevodi s poljem _pt_source).
  *
  * Ključ u povijesti cijena: "cpt:<ID>".
  */
@@ -22,7 +24,7 @@ class SCJ_Sources {
 	const PREFIX = 'cpt:';
 
 	/** Polja mape izvora. */
-	const FIELDS = array( 'cijena', 'akcijska', 'sifra', 'jedinica', 'marka', 'barkod', 'kolicina', 'sidrena', 'sidrena_ista' );
+	const FIELDS = array( 'cijena', 'akcijska', 'sifra', 'jedinica', 'marka', 'barkod', 'kolicina', 'sidrena', 'preskoci' );
 
 	/** Polja u kojima je dopuštena stalna vrijednost ("=kom"). */
 	const FIXED = array( 'jedinica', 'marka' );
@@ -36,8 +38,12 @@ class SCJ_Sources {
 	/** @var bool */
 	private static $processing = false;
 
+	/** @var array<int,bool> Zapisi kojima je polje bazne cijene stranice upravo dobilo prvu vrijednost. */
+	private static $fresh_anchor = array();
+
 	public static function init() {
-		add_action( 'added_post_meta', array( __CLASS__, 'on_meta' ), 10, 3 );
+		add_action( 'update_post_meta', array( __CLASS__, 'before_update' ), 10, 4 );
+		add_action( 'added_post_meta', array( __CLASS__, 'on_meta' ), 10, 4 );
 		add_action( 'updated_post_meta', array( __CLASS__, 'on_meta' ), 10, 3 );
 		add_action( 'deleted_post_meta', array( __CLASS__, 'on_meta' ), 10, 3 );
 		add_action( 'save_post', array( __CLASS__, 'on_save' ), 99, 2 );
@@ -141,24 +147,17 @@ class SCJ_Sources {
 		return '';
 	}
 
-	private static function truthy( $v ) {
-		return in_array( strtolower( trim( (string) $v ) ), array( '1', 'true', 'yes', 'da', 'on', 'y' ), true );
-	}
-
 	/**
-	 * Polje "bazna cijena ista kao cijena": true, false ili null ako nije u mapi.
+	 * Treba li zapis preskočiti (npr. prijevod): popunjeno je neko od polja iz "preskoci".
 	 */
-	private static function anchor_same( $id, array $spec ) {
-		$keys = self::keys_of( isset( $spec['sidrena_ista'] ) ? $spec['sidrena_ista'] : '' );
-		if ( ! $keys ) {
-			return null;
+	public static function skipped( $id, array $spec ) {
+		foreach ( self::keys_of( isset( $spec['preskoci'] ) ? $spec['preskoci'] : '' ) as $key ) {
+			$v = get_post_meta( $id, $key, true );
+			if ( ( is_scalar( $v ) && '' !== trim( (string) $v ) && '0' !== (string) $v ) || ( is_array( $v ) && $v ) ) {
+				return true;
+			}
 		}
-		$key = $keys[0];
-		// Polje koje ne postoji (ili je prazno) znači ono što stranica kaže (npr. ACF zadana vrijednost "uključeno").
-		if ( ! metadata_exists( 'post', $id, $key ) || '' === trim( (string) get_post_meta( $id, $key, true ) ) ) {
-			return ! empty( $spec['ista_prazno'] );
-		}
-		return self::truthy( get_post_meta( $id, $key, true ) );
+		return false;
 	}
 
 	/* ------------------------------------------------------------------ */
@@ -191,12 +190,8 @@ class SCJ_Sources {
 		$sale    = SCJ_Format::parse_price( self::resolve( $id, $spec['akcijska'] ) );
 		$on_sale = null !== $sale && null !== $regular && $sale < $regular;
 
-		$same        = self::anchor_same( $id, $spec );
 		$anchor_keys = self::keys_of( $spec['sidrena'] );
-		if ( true === $same ) {
-			$anchor = $regular;
-			$opis   = 'jednaka cijeni (polje ' . self::keys_of( $spec['sidrena_ista'] )[0] . ' je uključeno)';
-		} elseif ( $anchor_keys ) {
+		if ( $anchor_keys ) {
 			$anchor = SCJ_Format::parse_price( self::resolve( $id, $spec['sidrena'] ) );
 			$opis   = 'iz polja ' . $anchor_keys[0];
 		} else {
@@ -270,7 +265,15 @@ class SCJ_Sources {
 		if ( $ids && function_exists( 'update_postmeta_cache' ) ) {
 			update_postmeta_cache( $ids ); // Jedan upit za sva polja umjesto jednog po zapisu.
 		}
-		return $ids;
+		return array_values(
+			array_filter(
+				$ids,
+				function ( $id ) {
+					$spec = self::for_post_type( get_post_type( $id ) );
+					return $spec && ! self::skipped( $id, $spec );
+				}
+			)
+		);
 	}
 
 	/**
@@ -300,7 +303,7 @@ class SCJ_Sources {
 					array(
 						'post_type'      => $s['post_type'],
 						'post_status'    => 'publish',
-						'posts_per_page' => 1,
+						'posts_per_page' => 20,
 						'fields'         => 'ids',
 						'no_found_rows'  => true,
 						'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query
@@ -311,8 +314,11 @@ class SCJ_Sources {
 						),
 					)
 				);
-				if ( $ids ) {
-					return (int) $ids[0];
+				// Prijevodi nose istu šifru: vrijedi izvorni zapis.
+				foreach ( $ids as $id ) {
+					if ( ! self::skipped( $id, $s ) ) {
+						return (int) $id;
+					}
 				}
 			}
 			$prefix = $s['post_type'] . '-';
@@ -374,9 +380,21 @@ class SCJ_Sources {
 	/* Promjene: povijest, automatska bazna cijena, objava                  */
 	/* ------------------------------------------------------------------ */
 
-	public static function on_meta( $meta_id, $object_id, $meta_key ) {
+	/**
+	 * Prije izmjene polja: polje bazne cijene stranice koje je bilo prazno sad dobiva prvu vrijednost.
+	 */
+	public static function before_update( $meta_id, $object_id, $meta_key, $value ) {
+		if ( self::is_anchor_key( $object_id, $meta_key ) && is_scalar( $value ) && '' !== trim( (string) $value ) && '' === trim( (string) get_post_meta( $object_id, $meta_key, true ) ) ) {
+			self::$fresh_anchor[ (int) $object_id ] = true;
+		}
+	}
+
+	public static function on_meta( $meta_id, $object_id, $meta_key, $value = '' ) {
 		if ( self::$processing ) {
 			return;
+		}
+		if ( 'added_post_meta' === current_filter() && self::is_anchor_key( $object_id, $meta_key ) && is_scalar( $value ) && '' !== trim( (string) $value ) ) {
+			self::$fresh_anchor[ (int) $object_id ] = true;
 		}
 		$pt   = get_post_type( (int) $object_id );
 		$spec = $pt ? self::for_post_type( $pt ) : null;
@@ -418,14 +436,16 @@ class SCJ_Sources {
 		foreach ( $ids as $id ) {
 			self::process( $id );
 		}
-		self::$processing = false;
+		self::$processing   = false;
+		self::$fresh_anchor = array();
 		SCJ_Scheduler::queue_publish(); // Izmijenjeni cjenik mora biti objavljen do 11:00 na dan izmjene.
 		SCJ_Rest::flush();
 	}
 
 	private static function process( $id ) {
 		$post = get_post( $id );
-		if ( ! $post || 'publish' !== $post->post_status || null === self::for_post_type( $post->post_type ) ) {
+		$spec = $post ? self::for_post_type( $post->post_type ) : null;
+		if ( ! $spec || 'publish' !== $post->post_status || self::skipped( $post->ID, $spec ) ) {
 			return;
 		}
 		self::maybe_auto_anchor( $post );
@@ -435,7 +455,8 @@ class SCJ_Sources {
 
 	/**
 	 * Novi zapis (objavljen nakon referentnog datuma): bazna cijena = cijena pri prvom uvrštenju, datum = taj dan.
-	 * Kad baznu cijenu drži polje stranice, upisuje se samo datum.
+	 * Kad baznu cijenu drži polje stranice, upisuje se samo datum, i to samo kad to polje upravo dobije prvu
+	 * vrijednost. Zapisi koji su baznu cijenu imali prije instalacije plugina zadržavaju referentni datum.
 	 */
 	private static function maybe_auto_anchor( WP_Post $post ) {
 		$spec = self::for_post_type( $post->post_type );
@@ -453,7 +474,7 @@ class SCJ_Sources {
 		if ( $own_anchor && null === $d['sidrena'] ) {
 			update_post_meta( $post->ID, '_scj_sidrena', (string) $d['redovna'] );
 			update_post_meta( $post->ID, '_scj_datum', wp_date( 'Y-m-d' ) );
-		} elseif ( ! $own_anchor && null !== $d['sidrena'] && '' === (string) get_post_meta( $post->ID, '_scj_datum', true ) ) {
+		} elseif ( ! $own_anchor && isset( self::$fresh_anchor[ $post->ID ] ) && null !== $d['sidrena'] && '' === (string) get_post_meta( $post->ID, '_scj_datum', true ) ) {
 			update_post_meta( $post->ID, '_scj_datum', wp_date( 'Y-m-d' ) );
 		}
 	}
@@ -486,6 +507,9 @@ class SCJ_Sources {
 		$ref   = SCJ_Format::date_hr( self::reference_date( $spec ) );
 		$price = null === $d['redovna'] ? 'nije upisana (zapis nije u cjeniku)' : SCJ_Format::money( $d['redovna'] );
 		SCJ_Items::box_css();
+		if ( self::skipped( $post->ID, $spec ) ) {
+			echo '<p><strong>Ovaj zapis nije u cjeniku</strong> jer ima popunjeno polje ' . self::code( $spec['preskoci'] ) . ' (npr. prijevod). Cjenik koristi izvorni zapis.</p>'; // phpcs:ignore
+		}
 		echo '<p>Cijena iz polja ' . self::code( $spec['cijena'] ) . ': <strong>' . esc_html( $price ) . '</strong>'; // phpcs:ignore
 		if ( $d['na_akciji'] ) {
 			echo ', akcijska iz polja ' . self::code( $spec['akcijska'] ) . ': <strong>' . esc_html( SCJ_Format::money( $d['akcijska'] ) ) . '</strong>'; // phpcs:ignore
@@ -525,7 +549,7 @@ class SCJ_Sources {
 			'datum'    => 'date',
 			'napomena' => 'text',
 		);
-		// Bez polja u obrascu (bazna iz polja stranice ili "ista kao cijena") pluginova bazna cijena ostaje kakva jest.
+		// Bez polja u obrascu (bazna iz polja stranice) pluginova bazna cijena ostaje kakva jest.
 		if ( isset( $in['sidrena'] ) && ! self::keys_of( $spec['sidrena'] ) ) {
 			$fields['sidrena'] = 'price';
 		}
@@ -601,7 +625,6 @@ class SCJ_Sources {
 			$s = array(
 				'post_type'   => $pt,
 				'tip'         => ( isset( $row['tip'] ) && 'proizvod' === $row['tip'] ) ? 'proizvod' : 'usluga',
-				'ista_prazno' => empty( $row['ista_prazno'] ) ? 0 : 1,
 				'stari'       => empty( $row['stari'] ) ? 0 : 1,
 			);
 			foreach ( self::FIELDS as $f ) {
@@ -692,17 +715,16 @@ class SCJ_Sources {
 				'barkod'       => array( 'Barkod', 'samo za proizvode' ),
 				'kolicina'     => array( 'Neto količina', 'samo za proizvode' ),
 				'sidrena'      => array( 'Bazna cijena', 'prazno = upisuje se u okviru na zapisu' ),
-				'sidrena_ista' => array( 'Bazna ista kao cijena', 'polje da/ne (npr. ACF true_false)' ),
+				'preskoci'     => array( 'Preskoči zapise s poljem', 'npr. _pt_source za prijevode' ),
 			);
 			foreach ( $fields as $k => $def ) {
 				echo '<label>' . esc_html( $def[0] ) . '<br><input type="text" class="scj-izvor-key" name="' . $n( $k ) . '" value="' . esc_attr( $v( $k ) ) . '" ' . ( $lst ? 'list="' . esc_attr( $lst ) . '"' : '' ) . ' placeholder="' . esc_attr( $def[1] ) . '" style="width:100%"></label>'; // phpcs:ignore
 			}
 			echo '</div>';
-			echo '<p style="margin:10px 0 0"><label><input type="checkbox" name="' . $n( 'ista_prazno' ) . '" value="1" ' . checked( ! empty( $r['ista_prazno'] ), true, false ) . '> Kad polje "Bazna ista kao cijena" ne postoji na zapisu, smatraj ga uključenim (npr. kad ga stranica ima zadano uključeno)</label></p>'; // phpcs:ignore
-			echo '<p style="margin:4px 0 0"><label><input type="checkbox" name="' . $n( 'stari' ) . '" value="1" ' . checked( ! empty( $r['stari'] ), true, false ) . '> Hrana, piće, kozmetika, sredstva za čišćenje, toaletne potrepštine ili proizvodi za kućanstvo (bazna cijena na dan ' . esc_html( SCJ_Format::date_hr( (string) SCJ_Settings::get( 'stari_datum' ) ) ) . ')</label></p>'; // phpcs:ignore
+			echo '<p style="margin:10px 0 0"><label><input type="checkbox" name="' . $n( 'stari' ) . '" value="1" ' . checked( ! empty( $r['stari'] ), true, false ) . '> Hrana, piće, kozmetika, sredstva za čišćenje, toaletne potrepštine ili proizvodi za kućanstvo (bazna cijena na dan ' . esc_html( SCJ_Format::date_hr( (string) SCJ_Settings::get( 'stari_datum' ) ) ) . ')</label></p>'; // phpcs:ignore
 			echo '</fieldset>';
 		}
-		echo '<p class="description" style="max-width:1000px">Kad je uključeno "Bazna ista kao cijena", bazna cijena prati cijenu: ako promijenite cijenu, promijeni se i bazna. Bazna cijena je cijena na dan ' . esc_html( SCJ_Format::date_hr( (string) SCJ_Settings::get( 'sidreni_datum' ) ) ) . ' (ili na dan prve ponude) i ne bi se smjela mijenjati, pa prije promjene cijene isključite to polje i upišite staru cijenu kao baznu.</p>';
+		echo '<p class="description" style="max-width:1000px">Bazna cijena se ne smije mijenjati kad se promijeni cijena. Ako je stranica drži u svom polju, upišite ga pod "Bazna cijena": prazno polje znači da zapis nema baznu cijenu. Prazno "Bazna cijena" = plugin je upisuje sam (cijena kod prve objave, ako je uključeno "Novi proizvodi"). "Preskoči zapise s poljem": zapisi kojima je to polje popunjeno ne ulaze u cjenik, npr. prijevodi na druge jezike (Phox Translate: <code>_pt_source</code>).</p>';
 
 		foreach ( array_keys( $cands ) as $name ) {
 			echo '<datalist id="scj-keys-' . esc_attr( $name ) . '">';

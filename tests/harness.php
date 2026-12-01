@@ -30,7 +30,8 @@ function delete_transient( $k ) { unset( $GLOBALS['T_TR'][ $k ] ); }
 // ---- hookovi
 function add_action( $h, $cb, $p = 10, $n = 1 ) { $GLOBALS['T_ACT'][ $h ][] = $cb; }
 function add_filter( $h, $cb, $p = 10, $n = 1 ) { add_action( $h, $cb ); }
-function do_action( $h, ...$a ) { foreach ( $GLOBALS['T_ACT'][ $h ] ?? array() as $cb ) { call_user_func_array( $cb, $a ); } }
+function do_action( $h, ...$a ) { $prev = $GLOBALS['T_CUR'] ?? ''; $GLOBALS['T_CUR'] = $h; foreach ( $GLOBALS['T_ACT'][ $h ] ?? array() as $cb ) { call_user_func_array( $cb, $a ); } $GLOBALS['T_CUR'] = $prev; }
+function current_filter() { return $GLOBALS['T_CUR'] ?? ''; }
 function apply_filters( $h, $v, ...$a ) { return $v; }
 function add_shortcode() {}
 function register_activation_hook() {}
@@ -104,6 +105,7 @@ function get_post_meta( $id, $k, $s = true ) { return $GLOBALS['T_META'][ $id ][
 function metadata_exists( $t, $id, $k ) { return isset( $GLOBALS['T_META'][ $id ] ) && array_key_exists( $k, $GLOBALS['T_META'][ $id ] ); }
 function update_post_meta( $id, $k, $v ) {
 	$had = metadata_exists( 'post', $id, $k );
+	if ( $had ) { do_action( 'update_post_meta', 1, $id, $k, $v ); }
 	$GLOBALS['T_META'][ $id ][ $k ] = $v;
 	do_action( $had ? 'updated_post_meta' : 'added_post_meta', 1, $id, $k, $v );
 }

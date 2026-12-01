@@ -46,7 +46,7 @@ Plugin pokriva oba pravilnika iz NN 132/2026, koja vrijede od 17. 11. 2026.: ist
 * U naziv datoteke ulazi OIB (pravne osobe) ili matični broj (obrt i druge fizičke osobe). Upišite ga u Postavkama.
 * Hrana, piće, kozmetika, sredstva za čišćenje, toaletne potrepštine i proizvodi za kućanstvo imaju baznu cijenu na dan 2. 5. 2025. kod svih trgovaca; te kategorije označite u Postavkama.
 * Podržan je jedan prodajni objekt po instalaciji.
-* Vlastiti tip zapisa: jedan zapis je jedan redak cjenika. Ponavljajuća polja (repeater) i grupe polja nisu podržani. Za jedinicu i marku može se upisati stalna vrijednost (=kom) ili polje sa zamjenom (brend|=Egeria). Bazna cijena može biti u pluginovu okviru na zapisu ili u postojećem polju stranice, uz neobavezno polje "ista kao cijena". Zapisi bez cijene ne ulaze u cjenik, a stranica Status ih broji.
+* Vlastiti tip zapisa: jedan zapis je jedan redak cjenika. Ponavljajuća polja (repeater) i grupe polja nisu podržani. Za jedinicu i marku može se upisati stalna vrijednost (=kom) ili polje sa zamjenom (brend|=Egeria). Bazna cijena može biti u pluginovu okviru na zapisu ili u postojećem polju stranice; prazno polje znači da zapis nema baznu cijenu (ne zamjenjuje se trenutnom cijenom). Zapisi bez cijene ne ulaze u cjenik, a stranica Status ih broji. Prijevode (posebne zapise s istim cijenama) isključite poljem "Preskoči zapise s poljem", npr. _pt_source.
 * Ako se u trgovini napravljenoj u graditelju stranica sidrena cijena ne prikaže uz proizvod, [sidrena_cijena prikaz="sidrena"] ispiše je za trenutni proizvod, a [sidrena_cijena id="123"] ili sifra="SKU" za bilo koji Woo proizvod.
 * Kratki kod [sidrena_cijena] prima id ili sifra stavke (ili Woo proizvoda) i prikaz="sve", "cijena", "sidrena" ili "najniza". S oznaka="..." mijenjate tekst ispred iznosa, a oznaka="" ostavlja samo iznos.
 * Za programere: funkcije scj_stavka( ID ili šifra ) i scj_proizvod( proizvod, ID ili SKU ) vraćaju podatke za predloške, WP-CLI naredbe wp sidrena objavi, status, popuni i uvoz te filteri scj_columns, scj_row_values i scj_file_name.
@@ -65,7 +65,8 @@ Plugin je izrađen s pažnjom, prema pravilnicima o isticanju bazne cijene i o n
 
 = 1.3.0 =
 * Vlastiti tipovi zapisa kao izvor cijena: u Postavkama odaberete tip zapisa (npr. "Usluge" ili "Proizvodi" iz ACF-a ili graditelja stranica) i polja s cijenom, šifrom, markom i jedinicom. Plugin cijenu čita iz tih polja i zapise objavljuje u cjeniku, bez ponovnog upisivanja.
-* Bazna cijena tih zapisa može se upisati u okvir "Bazna cijena i cjenik" na zapisu ili čitati iz postojećeg polja stranice, uz neobavezno polje "ista kao cijena".
+* Bazna cijena tih zapisa može se upisati u okvir "Bazna cijena i cjenik" na zapisu ili čitati iz postojećeg polja stranice.
+* Zapisi s popunjenim zadanim poljem (npr. prijevodi na druge jezike) mogu se izostaviti iz cjenika.
 * Promjena cijene u tim poljima bilježi se u povijest cijena i odmah objavljuje novi cjenik.
 * Kratki kodovi [sidrena_cijena] i [sidrena_cjenik] i funkcija scj_stavka() rade i s tim zapisima. U predlošku zapisa [sidrena_cijena] radi bez id-a, a [sidrena_cjenik izvor="..."] prikazuje samo jedan tip zapisa.
 * Alati (popuni, izvoz, uvoz CSV-a) i stranica Status uključuju i te zapise.
