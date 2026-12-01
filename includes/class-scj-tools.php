@@ -172,7 +172,42 @@ class SCJ_Tools {
 	}
 
 	/** Stupci izvoza; uvoz prepoznaje iste nazive (redoslijed nije bitan). */
-	const COLUMNS = array( 'vrsta', 'id', 'sifra', 'naziv', 'tip', 'redovna_cijena', 'akcijska_cijena', 'akcija_naziv', 'akcija_od', 'akcija_do', 'sidrena_cijena', 'datum_sidrene_cijene', 'jedinica', 'napomena', 'grupa', 'redoslijed', 'marka', 'barkod', 'neto_kolicina', 'dostupno', 'iskljuci' );
+	const COLUMNS = array( 'vrsta', 'id', 'sifra', 'naziv', 'tip', 'redovna_cijena', 'akcijska_cijena', 'akcija_naziv', 'akcija_od', 'akcija_do', 'sidrena_cijena', 'datum_sidrene_cijene', 'jedinica', 'napomena', 'grupa', 'redoslijed', 'marka', 'barkod', 'neto_kolicina', 'dostupno', 'iskljuci', 'mjesta' );
+
+	/**
+	 * Oznake prodajnih mjesta za izvoz ("P-01|P-02", prazno = sva).
+	 */
+	private static function locations_csv( $raw ) {
+		$out = array();
+		foreach ( SCJ_Exporter::parse_locations( $raw ) as $id ) {
+			$l     = SCJ_Settings::location( $id );
+			$out[] = $l ? $l['oznaka'] : $id;
+		}
+		return implode( '|', $out );
+	}
+
+	/**
+	 * Stupac "mjesta" iz uvoza: null = bez promjene (prazno), '' = sva ("-"), inače id-evi odvojeni zarezom.
+	 */
+	private static function locations_import( $raw, $line, array &$errors ) {
+		$raw = trim( (string) $raw );
+		if ( '' === $raw ) {
+			return null;
+		}
+		if ( '-' === $raw ) {
+			return '';
+		}
+		$ids = array();
+		foreach ( array_filter( array_map( 'trim', explode( '|', $raw ) ) ) as $part ) {
+			$l = SCJ_Settings::location( $part );
+			if ( ! $l ) {
+				$errors[] = "Redak {$line}: prodajno mjesto \"{$part}\" ne postoji (upišite oznaku iz Postavki), stupac mjesta preskočen.";
+				return null;
+			}
+			$ids[] = $l['id'];
+		}
+		return implode( ',', array_unique( $ids ) );
+	}
 
 	public static function handle_export() {
 		self::guard( 'scj_export_anchors' );
@@ -199,6 +234,7 @@ class SCJ_Tools {
 					'redovna_cijena'       => wc_format_localized_price( $p->get_regular_price() ),
 					'sidrena_cijena'       => wc_format_localized_price( $p->get_meta( '_scj_sidrena', true ) ),
 					'datum_sidrene_cijene' => $p->get_meta( '_scj_datum', true ),
+					'mjesta'               => self::locations_csv( $p->get_meta( '_scj_mjesta', true ) ),
 				)
 			);
 		}
@@ -241,6 +277,7 @@ class SCJ_Tools {
 					'neto_kolicina'        => SCJ_Format::number( SCJ_Format::parse_price( $m( 'kolicina' ) ) ),
 					'dostupno'             => $d['dostupno'] ? 'da' : 'ne',
 					'iskljuci'             => $d['iskljuci'] ? 'da' : 'ne',
+					'mjesta'               => self::locations_csv( $d['mjesta'] ),
 				)
 			);
 		}
@@ -261,6 +298,7 @@ class SCJ_Tools {
 						'jedinica'             => $d['jedinica'],
 						'marka'                => $d['marka'],
 						'iskljuci'             => $d['iskljuci'] ? 'da' : 'ne',
+						'mjesta'               => self::locations_csv( $d['mjesta'] ),
 					)
 				);
 			}
@@ -351,11 +389,16 @@ class SCJ_Tools {
 			}
 			if ( $pid ) {
 				$anchor = SCJ_Format::parse_price( $get( 'sidrena_cijena' ) );
+				$mjesta = self::locations_import( $get( 'mjesta' ), $line, $res['errors'] );
+				$p      = wc_get_product( $pid );
+				if ( null !== $mjesta ) {
+					$p->update_meta_data( '_scj_mjesta', $mjesta );
+					$p->save_meta_data();
+				}
 				if ( null === $anchor ) {
-					$res['skip']++;
+					$res[ null === $mjesta ? 'skip' : 'ok' ]++;
 					continue;
 				}
-				$p    = wc_get_product( $pid );
 				$date = self::parse_date( $get( 'datum_sidrene_cijene' ) );
 				$p->update_meta_data( '_scj_sidrena', wc_format_decimal( $anchor ) );
 				if ( '' !== $date ) {
@@ -487,6 +530,10 @@ class SCJ_Tools {
 				}
 				update_post_meta( $sid, '_scj_' . $def[0], $v );
 			}
+			$mjesta = self::locations_import( $get( 'mjesta' ), $line, $res['errors'] );
+			if ( null !== $mjesta ) {
+				update_post_meta( $sid, '_scj_mjesta', $mjesta );
+			}
 			if ( '' !== $get( 'grupa' ) ) {
 				$groups = '-' === $get( 'grupa' ) ? array() : array_filter( array_map( 'trim', explode( '|', $get( 'grupa' ) ) ) );
 				wp_set_object_terms( $sid, array_map( 'sanitize_text_field', $groups ), SCJ_Items::TAX );
@@ -499,6 +546,9 @@ class SCJ_Tools {
 		SCJ_Anchor_Log::$source    = null;
 		fclose( $h ); // phpcs:ignore
 		SCJ_Rest::flush();
+		if ( $res['ok'] || $res['created'] ) {
+			SCJ_Scheduler::queue_publish(); // Uvoz može promijeniti sidrene cijene i prodajna mjesta.
+		}
 		return $res;
 	}
 
@@ -538,6 +588,11 @@ class SCJ_Tools {
 		}
 		if ( '' !== $get( 'iskljuci' ) ) {
 			update_post_meta( $id, '_scj_iskljuci', self::yes_no( $get( 'iskljuci' ) ) );
+			$changed = true;
+		}
+		$mjesta = self::locations_import( $get( 'mjesta' ), $line, $errors );
+		if ( null !== $mjesta ) {
+			update_post_meta( $id, '_scj_mjesta', $mjesta );
 			$changed = true;
 		}
 		return $changed;

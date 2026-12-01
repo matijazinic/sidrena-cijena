@@ -30,7 +30,7 @@ class SCJ_Sources {
 	const FIXED = array( 'jedinica', 'marka' );
 
 	/** Pluginova polja na zapisu koja mijenjaju cjenik. */
-	const OWN_KEYS = array( '_scj_sidrena', '_scj_datum', '_scj_akcija_naziv', '_scj_iskljuci', '_scj_napomena' );
+	const OWN_KEYS = array( '_scj_sidrena', '_scj_datum', '_scj_akcija_naziv', '_scj_iskljuci', '_scj_napomena', '_scj_mjesta' );
 
 	/** @var array<int,bool> Zapisi kojima se promijenila cijena ili polje cjenika (obrada na kraju zahtjeva). */
 	private static $dirty = array();
@@ -225,6 +225,7 @@ class SCJ_Sources {
 			'dostupno'     => true,
 			'iskljuci'     => '1' === (string) self::own( $id, 'iskljuci', '0' ),
 			'napomena'     => (string) self::own( $id, 'napomena' ),
+			'mjesta'       => (string) self::own( $id, 'mjesta' ),
 		);
 	}
 
@@ -530,6 +531,10 @@ class SCJ_Sources {
 		echo '<p><label for="scj_napomena">Napomena uz cijenu (prikaz)</label><input type="text" name="scj[napomena]" id="scj_napomena" value="' . $f( 'napomena' ) . '" placeholder="npr. po m²"></p>'; // phpcs:ignore
 		echo '</div>';
 		echo '<p><label><input type="checkbox" name="scj[iskljuci]" value="1" ' . checked( $d['iskljuci'], true, false ) . '> Ne uključuj u javni cjenik</label></p>';
+		$mjesta_html = SCJ_Items::locations_field( $d['mjesta'] );
+		if ( '' !== $mjesta_html ) {
+			echo '<p><strong>Prodaje se u</strong><br>' . $mjesta_html . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		}
 		echo '<p class="description">Kratki kod: <code>[sidrena_cijena id="' . (int) $post->ID . '" prikaz="sidrena"]</code> ispod cijene na stranici. U predlošku ovog tipa zapisa radi i bez id-a.</p>';
 	}
 
@@ -560,6 +565,10 @@ class SCJ_Sources {
 			update_post_meta( $post_id, '_scj_' . $key, SCJ_Items::clean( isset( $in[ $key ] ) ? $in[ $key ] : '', $type ) );
 		}
 		update_post_meta( $post_id, '_scj_iskljuci', empty( $in['iskljuci'] ) ? '0' : '1' );
+		$mjesta = SCJ_Items::locations_value( isset( $in['mjesta'] ) ? $in['mjesta'] : null );
+		if ( null !== $mjesta ) {
+			update_post_meta( $post_id, '_scj_mjesta', $mjesta );
+		}
 	}
 
 	/* ------------------------------------------------------------------ */

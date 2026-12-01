@@ -3,7 +3,7 @@ Tags: sidrena cijena, cjenik, woocommerce, hrvatska
 Requires at least: 6.0
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.3.0
+Stable tag: 1.4.0
 License: GPLv2 or later
 
 Bazna (sidrena) cijena, najniža cijena u 30 dana i dnevna objava cjenika u CSV/XML formatu.
@@ -45,7 +45,7 @@ Plugin pokriva oba pravilnika iz NN 132/2026, koja vrijede od 17. 11. 2026.: ist
 * Cjenik proizvoda sadrži neto količinu ako je upisana (polje "Neto količina" na proizvodu). Barkod od 8, 12, 13 ili 14 znamenki ide u stupac ean_barkod, ostali u stupac barkod.
 * U naziv datoteke ulazi OIB (pravne osobe) ili matični broj (obrt i druge fizičke osobe). Upišite ga u Postavkama.
 * Hrana, piće, kozmetika, sredstva za čišćenje, toaletne potrepštine i proizvodi za kućanstvo imaju baznu cijenu na dan 2. 5. 2025. kod svih trgovaca; te kategorije označite u Postavkama.
-* Podržan je jedan prodajni objekt po instalaciji.
+* Više prodajnih mjesta: u Postavkama birate jedno prodajno mjesto, isti cjenik za sva mjesta (ZA_SVA_PRODAJNA_MJESTA) ili zaseban cjenik za svako mjesto. Uz zaseban cjenik na proizvodu, stavci i zapisu označite gdje se prodaje (ništa označeno = sva mjesta). Cijene su iste na svim mjestima; različite cijene po mjestu nisu podržane.
 * Vlastiti tip zapisa: jedan zapis je jedan redak cjenika. Ponavljajuća polja (repeater) i grupe polja nisu podržani. Za jedinicu i marku može se upisati stalna vrijednost (=kom) ili polje sa zamjenom (brend|=Egeria). Bazna cijena može biti u pluginovu okviru na zapisu ili u postojećem polju stranice; prazno polje znači da zapis nema baznu cijenu (ne zamjenjuje se trenutnom cijenom). Zapisi bez cijene ne ulaze u cjenik, a stranica Status ih broji. Prijevode (posebne zapise s istim cijenama) isključite poljem "Preskoči zapise s poljem", npr. _pt_source.
 * Ako se u trgovini napravljenoj u graditelju stranica sidrena cijena ne prikaže uz proizvod, [sidrena_cijena prikaz="sidrena"] ispiše je za trenutni proizvod, a [sidrena_cijena id="123"] ili sifra="SKU" za bilo koji Woo proizvod.
 * Kratki kod [sidrena_cijena] prima id ili sifra stavke (ili Woo proizvoda) i prikaz="sve", "cijena", "sidrena" ili "najniza". S oznaka="..." mijenjate tekst ispred iznosa, a oznaka="" ostavlja samo iznos.
@@ -62,6 +62,14 @@ Plugin je izrađen s pažnjom, prema pravilnicima o isticanju bazne cijene i o n
 * Prikazane i objavljene cijene redovito provjeravajte, posebno nakon ažuriranja plugina, WordPressa ili WooCommercea.
 
 == Changelog ==
+
+= 1.4.0 =
+* Više prodajnih mjesta: uz postojeću mogućnost "isti cjenik za sva prodajna mjesta" sada se može objavljivati i zaseban cjenik za svako mjesto (Pravilnik, čl. 3. st. 7.). Svako mjesto ima svoj oblik, adresu i oznaku, a time i svoje datoteke i brojeve pohrane.
+* Na WooCommerce proizvodu, stavci cjenika i zapisu vlastitog tipa može se odabrati "Prodaje se u". Ništa označeno = sva mjesta. Varijacije nasljeđuju odabir proizvoda.
+* Arhiva, index.json, kratki kod [sidrena_arhiva] i REST adrese prikazuju cjenike po mjestu (atribut i parametar mjesto="oznaka"). [sidrena_cjenik mjesto="..."] prikazuje samo stavke tog mjesta.
+* Izvoz i uvoz CSV-a imaju stupac mjesta (oznake odvojene znakom |).
+* Promjena "Izvan cjenika" ili prodajnog mjesta na WooCommerce proizvodu i uvoz CSV-a odmah objavljuju novi cjenik.
+* Postojeće instalacije rade kao prije: dok ne odaberete zaseban cjenik po mjestu, ništa se ne mijenja.
 
 = 1.3.0 =
 * Vlastiti tipovi zapisa kao izvor cijena: u Postavkama odaberete tip zapisa (npr. "Usluge" ili "Proizvodi" iz ACF-a ili graditelja stranica) i polja s cijenom, šifrom, markom i jedinicom. Plugin cijenu čita iz tih polja i zapise objavljuje u cjeniku, bez ponovnog upisivanja.

@@ -106,10 +106,22 @@ class SCJ_Admin {
 	public static function checks() {
 		$c    = array();
 		$miss = SCJ_Settings::missing();
+		$mode = SCJ_Settings::mode();
+		if ( 'zasebno' === $mode ) {
+			$where = array();
+			foreach ( SCJ_Settings::locations( true ) as $l ) {
+				$where[] = $l['oznaka'] . ': ' . $l['oblik'] . ', ' . $l['adresa'];
+			}
+			$ok_text = 'Zaseban cjenik za svako prodajno mjesto (' . count( $where ) . '): ' . implode( '; ', $where );
+		} elseif ( 'sva' === $mode ) {
+			$ok_text = 'Isti cjenik za sva prodajna mjesta (ZA_SVA_PRODAJNA_MJESTA).';
+		} else {
+			$ok_text = SCJ_Settings::get( 'oblik_objekta' ) . ', ' . SCJ_Settings::get( 'adresa' ) . ', oznaka ' . SCJ_Settings::get( 'oznaka' );
+		}
 		$c[]  = array(
 			$miss ? 'err' : 'ok',
 			'Podaci o prodajnom objektu',
-			$miss ? 'Nedostaje: ' . implode( ', ', $miss ) . '. Ulaze u naziv datoteke.' : esc_html( SCJ_Settings::get( 'oblik_objekta' ) . ', ' . SCJ_Settings::get( 'adresa' ) . ', oznaka ' . SCJ_Settings::get( 'oznaka' ) ),
+			$miss ? 'Nedostaje: ' . esc_html( implode( ', ', $miss ) ) . '. Ulaze u naziv datoteke.' : esc_html( $ok_text ),
 		);
 		$c[]  = array(
 			self::timezone_ok() ? 'ok' : 'err',
@@ -222,11 +234,13 @@ class SCJ_Admin {
 	 */
 	public static function bot_check() {
 		$targets = array();
-		foreach ( array( 'proizvodi', 'usluge' ) as $tip ) {
-			foreach ( (array) SCJ_Settings::get( 'formati' ) as $fmt ) {
-				$f = SCJ_Exporter::current( $tip, $fmt );
-				if ( $f ) {
-					$targets[] = $f['url'];
+		foreach ( SCJ_Exporter::current_locations() as $place ) {
+			foreach ( array( 'proizvodi', 'usluge' ) as $tip ) {
+				foreach ( (array) SCJ_Settings::get( 'formati' ) as $fmt ) {
+					$f = SCJ_Exporter::current( $tip, $fmt, $place );
+					if ( $f ) {
+						$targets[] = $f['url'];
+					}
 				}
 			}
 		}
@@ -373,7 +387,11 @@ class SCJ_Admin {
 		echo '<p><strong>Javna arhiva (stavite poveznicu u podnožje stranice):</strong><code class="scj-code">' . esc_html( $dir['url'] . '/index.html' ) . '</code>';
 		echo 'Ili kratki kod <code>[sidrena_arhiva]</code> na bilo kojoj stranici.</p>';
 		echo '<p><strong>Popis objava za programe (JSON):</strong><code class="scj-code">' . esc_html( $dir['url'] . '/index.json' ) . '</code></p>';
-		echo '<p><strong>Cjenik u realnom vremenu:</strong><code class="scj-code">' . esc_html( SCJ_Rest::live_url( 'proizvodi', 'csv' ) ) . '</code><code class="scj-code">' . esc_html( SCJ_Rest::live_url( 'usluge', 'xml' ) ) . '</code></p>';
+		echo '<p><strong>Cjenik u realnom vremenu:</strong><code class="scj-code">' . esc_html( SCJ_Rest::live_url( 'proizvodi', 'csv' ) ) . '</code><code class="scj-code">' . esc_html( SCJ_Rest::live_url( 'usluge', 'xml' ) ) . '</code>';
+		if ( 'zasebno' === SCJ_Settings::mode() ) {
+			echo 'Za drugo prodajno mjesto dodajte oznaku, npr. <code>' . esc_html( SCJ_Rest::live_url( 'proizvodi', 'csv', SCJ_Settings::locations( true )[1]['oznaka'] ) ) . '</code>. Bez nje je to cjenik prvog mjesta.';
+		}
+		echo '</p>';
 
 		$trigger = SCJ_Scheduler::external_url();
 		echo '<h2 id="okidac">Vanjski okidač (preporučeno, 5 minuta)</h2>';
@@ -392,7 +410,7 @@ class SCJ_Admin {
 		if ( $files ) {
 			echo '<table class="widefat striped" style="max-width:1000px"><thead><tr><th>Datoteka</th><th>Vrsta</th><th>Objavljeno</th><th>Veličina</th></tr></thead><tbody>';
 			foreach ( $files as $f ) {
-				echo '<tr><td><a href="' . esc_url( $f['url'] ) . '" target="_blank" rel="noopener">' . esc_html( $f['name'] ) . '</a></td><td>' . esc_html( $f['tip'] ) . '</td><td>' . esc_html( wp_date( 'j. n. Y. H:i:s', $f['mtime'] ) ) . '</td><td>' . esc_html( size_format( $f['size'] ) ) . '</td></tr>';
+				echo '<tr><td><a href="' . esc_url( $f['url'] ) . '" target="_blank" rel="noopener">' . esc_html( $f['name'] ) . '</a></td><td>' . esc_html( $f['tip'] . ( 'zasebno' === SCJ_Settings::mode() ? ', ' . SCJ_Exporter::location_label( $f['mjesto'] ) : '' ) ) . '</td><td>' . esc_html( wp_date( 'j. n. Y. H:i:s', $f['mtime'] ) ) . '</td><td>' . esc_html( size_format( $f['size'] ) ) . '</td></tr>';
 			}
 			echo '</tbody></table>';
 		} else {
@@ -450,11 +468,21 @@ class SCJ_Admin {
 		self::field( 'naziv_trgovca', 'Naziv trgovca' );
 		self::field( 'oib', 'OIB', 'text', 'Obavezno za pravne osobe (d.o.o., j.d.o.o. i sl.). Ulazi u naziv datoteke i u zaglavlje XML-a.' );
 		self::field( 'maticni_broj', 'Matični broj', 'text', 'Samo za fizičke osobe (obrt, OPG, samostalna djelatnost), npr. matični broj obrta. Ako je upisan, u naziv datoteke ide on umjesto OIB-a.' );
-		self::field( 'sva_mjesta', 'Više prodajnih mjesta', 'checkbox', 'Isti cjenik vrijedi za sva prodajna mjesta. U nazivu datoteke tada umjesto oblika, adrese i oznake stoji ZA_SVA_PRODAJNA_MJESTA.' );
+		$mode = SCJ_Settings::get( 'sva_mjesta' ) ? 'sva' : ( SCJ_Settings::get( 'zasebni_cjenici' ) ? 'zasebno' : 'jedno' );
+		echo '<tr><th scope="row">Prodajna mjesta</th><td><fieldset>';
+		foreach ( array(
+			'jedno'   => 'Jedno prodajno mjesto (npr. samo web trgovina ili jedna prodavaonica)',
+			'sva'     => 'Više prodajnih mjesta, isti cjenik za sva. U nazivu datoteke umjesto oblika, adrese i oznake stoji ZA_SVA_PRODAJNA_MJESTA.',
+			'zasebno' => 'Više prodajnih mjesta, zaseban cjenik za svako. Treba kad mjesta nemaju isti asortiman. Svako mjesto upišite niže; na proizvodu i usluzi tada možete odabrati gdje se prodaje.',
+		) as $k => $label ) {
+			echo '<label style="display:block;margin-bottom:6px"><input type="radio" name="' . esc_attr( $o ) . '[nacin_mjesta]" value="' . esc_attr( $k ) . '" ' . checked( $mode, $k, false ) . '> ' . esc_html( $label ) . '</label>';
+		}
+		echo '<p class="description">Pravilnik (čl. 3. st. 7.): trgovac s više prodajnih mjesta objavljuje cjenik za svako mjesto, osim ako na svima primjenjuje isti cjenik.</p></fieldset></td></tr>';
 		self::field( 'oblik_objekta', 'Oblik prodajnog objekta', 'text', 'Vrsta prodajnog mjesta. Za web trgovinu "webshop", za ostalo npr. prodavaonica, servis, salon, frizerski salon.' );
 		self::field( 'adresa', 'Adresa prodajnog objekta', 'text', 'npr. Ilica 150 Zagreb. Za web trgovinu adresa sjedišta.' );
-		self::field( 'oznaka', 'Oznaka prodajnog objekta', 'text', 'Oznaka poslovnog prostora, npr. P-01. Tko nema internu oznaku, može upisati npr. P-01, NP ili 01. Svaka lokacija (i web trgovina) ima svoju oznaku i svoj cjenik.' );
+		self::field( 'oznaka', 'Oznaka prodajnog objekta', 'text', 'Oznaka poslovnog prostora, npr. P-01. Tko nema internu oznaku, može upisati npr. P-01, NP ili 01. Uz zaseban cjenik po mjestu ovo je prvo prodajno mjesto.' );
 		echo '</table>';
+		self::locations_table( $o, $mode );
 
 		echo '<h2>Sidrena cijena</h2><table class="form-table">';
 		self::field( 'sidreni_datum', 'Referentni datum', 'date', 'Bazna (sidrena) cijena je cijena na dan 10. 9. 2026.' );
@@ -529,6 +557,32 @@ class SCJ_Admin {
 		echo '</div>';
 	}
 
+	/**
+	 * Dodatna prodajna mjesta (uz zaseban cjenik za svako mjesto). Prazan red na kraju služi za dodavanje.
+	 */
+	private static function locations_table( $o, $mode ) {
+		$rows   = (array) SCJ_Settings::get( 'dodatna_mjesta' );
+		$rows[] = array();
+		$rows[] = array();
+		echo '<div id="scj-mjesta"' . ( 'zasebno' === $mode ? '' : ' style="display:none"' ) . '><h3>Ostala prodajna mjesta</h3>';
+		echo '<p class="description" style="max-width:1000px">Prvo mjesto je ono gore. Ovdje upišite ostala, svako sa svojom adresom i oznakom. Za brisanje ispraznite red; proizvodi koji su se prodavali samo tamo nakon toga vrijede za sva mjesta, pa radije maknite kvačicu "Aktivno" dok ih ne preraspodijelite.</p>';
+		echo '<table class="widefat striped" style="max-width:1000px"><thead><tr><th>Oblik</th><th>Adresa</th><th>Oznaka</th><th style="width:70px">Aktivno</th></tr></thead><tbody>';
+		foreach ( $rows as $i => $r ) {
+			$n = function ( $k ) use ( $o, $i ) {
+				return esc_attr( $o . '[dodatna_mjesta][' . $i . '][' . $k . ']' );
+			};
+			$v = function ( $k ) use ( $r ) {
+				return esc_attr( isset( $r[ $k ] ) ? (string) $r[ $k ] : '' );
+			};
+			echo '<tr><td><input type="hidden" name="' . $n( 'id' ) . '" value="' . $v( 'id' ) . '"><input type="text" name="' . $n( 'oblik' ) . '" value="' . $v( 'oblik' ) . '" placeholder="npr. prodavaonica" style="width:100%"></td>'; // phpcs:ignore
+			echo '<td><input type="text" name="' . $n( 'adresa' ) . '" value="' . $v( 'adresa' ) . '" placeholder="npr. Vukovarska 20 Split" style="width:100%"></td>'; // phpcs:ignore
+			echo '<td><input type="text" name="' . $n( 'oznaka' ) . '" value="' . $v( 'oznaka' ) . '" placeholder="npr. P-02" style="width:100%"></td>'; // phpcs:ignore
+			echo '<td><input type="checkbox" name="' . $n( 'aktivno' ) . '" value="1" ' . checked( ! isset( $r['aktivno'] ) || ! empty( $r['aktivno'] ), true, false ) . '></td></tr>'; // phpcs:ignore
+		}
+		echo '</tbody></table><p class="description">Za još mjesta spremite postavke, pa se pojave novi prazni redovi.</p></div>';
+		echo '<script>document.addEventListener("change",function(e){if(e.target.name&&e.target.name.indexOf("[nacin_mjesta]")>0){document.getElementById("scj-mjesta").style.display="zasebno"===e.target.value?"":"none";}});</script>';
+	}
+
 	public static function page_tools() {
 		self::css();
 		$dry = SCJ_Tools::fill_missing( true );
@@ -544,7 +598,7 @@ class SCJ_Admin {
 
 		echo '<div class="card"><h2>2. Izvoz i uvoz (CSV)</h2>';
 		echo '<p>Preuzmite popis, u Excelu upišite stupac <code>sidrena_cijena</code> (i po potrebi <code>datum_sidrene_cijene</code>, npr. 2026-09-10 ili 10. 9. 2026.), pa ga vratite. WooCommerce proizvodi se prepoznaju po <code>id</code> ili <code>sifra</code> (SKU) i za njih se upisuje samo sidrena cijena. Isto vrijedi za zapise vlastitih tipova (vrsta <code>cpt</code>): cijenu održava stranica, a uvozom se mijenjaju samo sidrena cijena, datum i isključenje.</p>';
-		echo '<p><strong>Stavke cjenika</strong> se uvozom mogu i stvoriti: redak s nazivom i cijenom koji ne odgovara postojećoj stavci (po <code>id</code>, <code>sifra</code> ili nazivu) postaje nova stavka. Prazne ćelije ne mijenjaju ništa, a <code>-</code> briše vrijednost. Stupci: ' . esc_html( implode( ', ', SCJ_Tools::COLUMNS ) ) . '. Dovoljni su oni koje trebate, npr. <code>sifra;naziv;redovna_cijena;sidrena_cijena;grupa</code>. Više grupa odvojite znakom <code>|</code>.</p>';
+		echo '<p><strong>Stavke cjenika</strong> se uvozom mogu i stvoriti: redak s nazivom i cijenom koji ne odgovara postojećoj stavci (po <code>id</code>, <code>sifra</code> ili nazivu) postaje nova stavka. Prazne ćelije ne mijenjaju ništa, a <code>-</code> briše vrijednost. Stupci: ' . esc_html( implode( ', ', SCJ_Tools::COLUMNS ) ) . '. Dovoljni su oni koje trebate, npr. <code>sifra;naziv;redovna_cijena;sidrena_cijena;grupa</code>. Više grupa odvojite znakom <code>|</code>. Uz zaseban cjenik po prodajnom mjestu stupac <code>mjesta</code> sadrži oznake mjesta na kojima se prodaje (npr. <code>P-01|P-02</code>; <code>-</code> = sva mjesta).</p>';
 		echo '<form method="post" action="' . esc_url( admin_url( 'admin-post.php' ) ) . '" style="margin-bottom:12px">';
 		wp_nonce_field( 'scj_export_anchors' );
 		echo '<input type="hidden" name="action" value="scj_export_anchors"><button class="button">Preuzmi CSV</button></form>';

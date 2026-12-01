@@ -6,6 +6,7 @@ defined( 'ABSPATH' ) || exit;
  *
  * /wp-json/sidrena-cijena/v1/cjenik?vrsta=proizvodi&format=csv  – cjenik generiran u trenutku zahtjeva
  * /wp-json/sidrena-cijena/v1/arhiva                             – popis objavljenih datoteka (JSON)
+ * Uz zaseban cjenik po prodajnom mjestu oba primaju &mjesto=<oznaka> (cjenik bez njega = prvo mjesto).
  */
 class SCJ_Rest {
 
@@ -39,6 +40,10 @@ class SCJ_Rest {
 						'default' => 'csv',
 						'enum'    => array( 'csv', 'xml' ),
 					),
+					'mjesto' => array(
+						'type'    => 'string',
+						'default' => '',
+					),
 				),
 			)
 		);
@@ -49,6 +54,12 @@ class SCJ_Rest {
 				'methods'             => 'GET',
 				'permission_callback' => '__return_true',
 				'callback'            => array( __CLASS__, 'arhiva' ),
+				'args'                => array(
+					'mjesto' => array(
+						'type'    => 'string',
+						'default' => '',
+					),
+				),
 			)
 		);
 	}
@@ -57,10 +68,12 @@ class SCJ_Rest {
 		// Ključ predmemorije smije nastati samo iz poznatih vrijednosti.
 		$tip    = 'usluge' === $req->get_param( 'vrsta' ) ? 'usluge' : 'proizvodi';
 		$format = 'xml' === $req->get_param( 'format' ) ? 'xml' : 'csv';
-		$cache  = 'scj_live_' . $tip . '_' . $format;
+		$loc    = SCJ_Settings::publish_locations() ? SCJ_Settings::location( (string) $req->get_param( 'mjesto' ) ) : null;
+		$lid    = $loc && $loc['aktivno'] ? $loc['id'] : '';
+		$cache  = 'scj_live_' . $tip . '_' . $format . ( '' !== $lid && 'glavni' !== $lid ? '_' . $lid : '' );
 		$body   = get_transient( $cache );
 		if ( false === $body ) {
-			$body = SCJ_Exporter::build_live( $tip, $format );
+			$body = SCJ_Exporter::build_live( $tip, $format, '' !== $lid ? $lid : null );
 			set_transient( $cache, $body, 5 * MINUTE_IN_SECONDS );
 		}
 		$type = 'csv' === $format ? 'text/csv; charset=utf-8' : 'application/xml; charset=utf-8';
@@ -80,7 +93,15 @@ class SCJ_Rest {
 		return new WP_REST_Response( null, 200 );
 	}
 
-	public static function arhiva() {
+	public static function arhiva( $req = null ) {
+		$want  = $req instanceof WP_REST_Request ? (string) $req->get_param( 'mjesto' ) : '';
+		$loc   = '' !== $want ? SCJ_Settings::location( $want ) : null;
+		$list  = array_filter(
+			SCJ_Exporter::files(),
+			function ( $f ) use ( $want, $loc ) {
+				return '' === $want || ( $loc ? $f['mjesto'] === $loc['id'] : SCJ_Exporter::location_label( $f['mjesto'] ) === $want );
+			}
+		);
 		$files = array_map(
 			function ( $f ) {
 				return array(
@@ -88,10 +109,11 @@ class SCJ_Rest {
 					'url'        => $f['url'],
 					'vrsta'      => $f['tip'],
 					'format'     => $f['format'],
+					'mjesto'     => SCJ_Exporter::location_label( $f['mjesto'] ),
 					'objavljeno' => wp_date( 'c', $f['mtime'] ),
 				);
 			},
-			SCJ_Exporter::files()
+			array_values( $list )
 		);
 		$res = new WP_REST_Response(
 			array(
@@ -103,23 +125,28 @@ class SCJ_Rest {
 		return $res;
 	}
 
-	public static function live_url( $tip = 'proizvodi', $format = 'csv' ) {
-		return add_query_arg(
-			array(
-				'vrsta'  => $tip,
-				'format' => $format,
-			),
-			rest_url( self::NS . '/cjenik' )
+	public static function live_url( $tip = 'proizvodi', $format = 'csv', $mjesto = '' ) {
+		$args = array(
+			'vrsta'  => $tip,
+			'format' => $format,
 		);
+		if ( '' !== (string) $mjesto ) {
+			$args['mjesto'] = $mjesto;
+		}
+		return add_query_arg( $args, rest_url( self::NS . '/cjenik' ) );
 	}
 
 	/**
 	 * Briše predmemoriju nakon promjene cijena.
 	 */
 	public static function flush() {
+		$ids = array_column( SCJ_Settings::locations(), 'id' );
 		foreach ( array( 'proizvodi', 'usluge' ) as $t ) {
 			foreach ( array( 'csv', 'xml' ) as $f ) {
 				delete_transient( 'scj_live_' . $t . '_' . $f );
+				foreach ( $ids as $id ) {
+					delete_transient( 'scj_live_' . $t . '_' . $f . '_' . $id );
+				}
 			}
 		}
 	}

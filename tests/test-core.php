@@ -310,5 +310,112 @@ SCJ_Anchor_Log::before_update( 0, $e2, 'cijena', '1' );
 $al = get_option( 'scj_anchor_log' );
 ok( 1 === count( $al ) && 'sidrena' === $al[0]['k'] && '4.2' === $al[0]['old'], 'izmjena polja bazna_cijena se bilježi, cijena ne' );
 
+echo "== Prodajna mjesta: postojeća instalacija\n";
+SCJ_Settings::update( array( 'izvori' => array() ) ); // Dalje samo stavke cjenika.
+ok( 'jedno' === SCJ_Settings::mode() && 1 === count( SCJ_Settings::locations() ) && 'WEB1' === SCJ_Settings::locations()[0]['oznaka'], 'bez novih ključeva: jedno mjesto iz postojećih postavki' );
+ok( null === SCJ_Settings::publish_locations(), 'jedan skup datoteka kao prije' );
+$jf = json_decode( file_get_contents( $GLOBALS['T_UP'] . '/cjenici/index.json' ), true );
+ok( 'WEB1' === $jf['cjenici'][0]['mjesto'] && ! isset( $jf['prodajna_mjesta'] ), 'index.json: polje mjesto, bez popisa mjesta' );
+$legacy = $GLOBALS['T_UP'] . '/cjenici/98765432_ZA_SVA_PRODAJNA_MJESTA_roba_9_20261118_0100.csv';
+file_put_contents( $legacy, "naziv;sifra\n" );
+$lf = array_values( array_filter( SCJ_Exporter::files(), function ( $f ) use ( $legacy ) { return basename( $legacy ) === $f['name']; } ) );
+ok( 'sva' === $lf[0]['mjesto'] && 'glavni' === SCJ_Exporter::latest( 'usluge', 'csv' )['mjesto'], 'stare datoteke: ZA_SVA_PRODAJNA_MJESTA = zajednički cjenik, ostale = prvo mjesto' );
+unlink( $legacy );
+SCJ_Settings::update( array( 'zasebni_cjenici' => 1 ) );
+ok( 'jedno' === SCJ_Settings::mode(), 'zaseban cjenik bez drugog mjesta = jedno mjesto' );
+
+echo "== Prodajna mjesta: postavke\n";
+$all = SCJ_Settings::all();
+$loc = SCJ_Settings::sanitize_locations(
+	array(
+		array( 'id' => '', 'oblik' => 'prodavaonica', 'adresa' => 'Vukovarska 20, Split', 'oznaka' => 'P-02', 'aktivno' => '1' ),
+		array( 'id' => 'm7', 'oblik' => 'kiosk', 'adresa' => 'Riva 1 Split', 'oznaka' => 'K-01', 'aktivno' => '' ),
+		array( 'id' => '', 'oblik' => 'prodavaonica', 'adresa' => 'vukovarska 20,  split', 'oznaka' => 'p-02', 'aktivno' => '1' ), // duplikat
+		array( 'id' => '', 'oblik' => 'webshop', 'adresa' => 'Ilica 1, Zagreb', 'oznaka' => 'WEB1' ),                            // isto kao prvo mjesto
+		array( 'id' => 'glavni', 'oblik' => 'salon', 'adresa' => 'Trg 3 Zadar', 'oznaka' => 'S-01', 'aktivno' => '1' ),       // id prvog mjesta se ne smije ponoviti
+		array( 'oblik' => '', 'adresa' => '', 'oznaka' => '' ),
+	),
+	$all
+);
+ok( 3 === count( $loc ) && 'm8' === $loc[0]['id'] && 'm7' === $loc[1]['id'] && 0 === $loc[1]['aktivno'] && 'm9' === $loc[2]['id'], 'novi id-evi, postojeći id ostaje, duplikati i prazni redovi odbačeni' );
+$san = SCJ_Settings::sanitize( array( 'nacin_mjesta' => 'zasebno', 'sva_mjesta' => '1', 'dodatna_mjesta' => $loc, 'formati' => array( 'csv', 'xml' ) ) );
+ok( 0 === $san['sva_mjesta'] && 1 === $san['zasebni_cjenici'] && 3 === count( $san['dodatna_mjesta'] ), 'način iz radio gumba ima prednost' );
+$san2 = SCJ_Settings::sanitize( array( 'nacin_mjesta' => 'sva', 'formati' => array( 'csv' ) ) );
+ok( 1 === $san2['sva_mjesta'] && 0 === $san2['zasebni_cjenici'], 'način "isti cjenik za sva mjesta"' );
+$loc[2]['oblik'] = '';
+SCJ_Settings::update( array( 'zasebni_cjenici' => 1, 'dodatna_mjesta' => $loc ) );
+ok( 'zasebno' === SCJ_Settings::mode() && 3 === count( SCJ_Settings::locations( true ) ) && in_array( 'oblik prodajnog mjesta S-01', SCJ_Settings::missing(), true ), 'zasebno: tri aktivna mjesta, missing() javlja drugo mjesto' );
+$loc[2]['oblik'] = 'salon';
+SCJ_Settings::update( array( 'dodatna_mjesta' => $loc ) );
+ok( ! SCJ_Settings::missing(), 'sva aktivna mjesta potpuna' );
+
+echo "== Prodajna mjesta: objava po mjestu\n";
+update_post_meta( $u1, '_scj_mjesta', 'm8' );          // Šišanje samo u Splitu
+update_post_meta( $u2, '_scj_mjesta', 'glavni,m9' );   // Bojanje u Zagrebu i Zadru
+update_post_meta( $p1, '_scj_mjesta', 'nepostoji' );   // Nepostojeći id = sva mjesta
+update_post_meta( $u3, '_scj_mjesta', 'm7' );          // Samo u neaktivnom kiosku = nigdje
+delete_transient( 'scj_lock' );
+sleep( 1 );
+$before = (int) get_option( 'scj_counter' );
+ok( SCJ_Exporter::publish( 'mjesta' ), 'objava uspjela' );
+$log = get_option( 'scj_log' );
+$lp  = end( $log );
+ok( 12 === count( $lp['files'] ), '3 mjesta x 2 vrste x 2 formata = 12 datoteka' );
+$nums = array();
+foreach ( $lp['files'] as $fn ) {
+	preg_match( '/_(roba|usluge)_(\d+)_\d{8}_\d{4}\.(csv|xml)$/', $fn, $m );
+	$nums[ $m[2] ] = true;
+}
+ok( 6 === count( $nums ) && $before + 6 === (int) get_option( 'scj_counter' ), 'svaka datoteka (mjesto x vrsta) svoj broj pohrane, brojač +6' );
+$ff = function ( $lid, $tip ) {
+	$f = SCJ_Exporter::current( $tip, 'csv', $lid );
+	return $f ? file_get_contents( $GLOBALS['T_UP'] . '/cjenici/' . $f['name'] ) : '';
+};
+ok( false !== strpos( SCJ_Exporter::current( 'usluge', 'csv', 'm8' )['name'], '_prodavaonica_Vukovarska 20 Split_P-02_usluge_' ) && false !== strpos( SCJ_Exporter::current( 'proizvodi', 'xml', 'glavni' )['name'], '_Internet trgovina_Ilica 1 Zagreb_WEB1_roba_' ), 'nazivi s oblikom, adresom i oznakom svakog mjesta' );
+$split = $ff( 'm8', 'usluge' );
+$zg    = $ff( 'glavni', 'usluge' );
+$zd    = $ff( 'm9', 'usluge' );
+ok( false !== strpos( $split, 'Šišanje' ) && false === strpos( $zg, 'Šišanje' ) && false === strpos( $zd, 'Šišanje' ), 'stavka samo za jedno mjesto' );
+ok( false === strpos( $split, 'Bojanje' ) && false !== strpos( $zg, 'Bojanje' ) && false !== strpos( $zd, 'Bojanje' ), 'stavka za dva mjesta' );
+ok( false === strpos( $split . $zg . $zd, 'Usluga bez sidrene' ), 'stavka samo u neaktivnom mjestu nije ni u jednom cjeniku' );
+ok( false !== strpos( $ff( 'm8', 'proizvodi' ), 'Šampon' ) && false !== strpos( $ff( 'glavni', 'proizvodi' ), 'Šampon' ), 'nepostojeće mjesto u odabiru = sva mjesta' );
+$x = simplexml_load_file( $GLOBALS['T_UP'] . '/cjenici/' . SCJ_Exporter::current( 'usluge', 'xml', 'm9' )['name'] );
+ok( $x && 'S-01' === (string) $x->trgovac->oznaka_prodajnog_objekta && 'Trg 3 Zadar' === (string) $x->trgovac->adresa_prodajnog_objekta, 'XML zaglavlje s podacima mjesta' );
+ok( 'm8' === get_option( 'scj_files' )[ SCJ_Exporter::current( 'usluge', 'csv', 'm8' )['name'] ]['mjesto'], 'zapis objave: datoteka -> mjesto' );
+ok( array( 'glavni', 'm8', 'm9' ) === SCJ_Exporter::current_locations(), 'važeći cjenici za tri mjesta, redom iz postavki' );
+$jf = json_decode( file_get_contents( $GLOBALS['T_UP'] . '/cjenici/index.json' ), true );
+ok( 3 === count( $jf['prodajna_mjesta'] ) && in_array( 'P-02', array_column( $jf['cjenici'], 'mjesto' ), true ), 'index.json: popis mjesta i oznaka uz datoteku' );
+ok( false !== strpos( file_get_contents( $GLOBALS['T_UP'] . '/cjenici/index.html' ), '<th>Prodajno mjesto</th>' ), 'index.html: stupac prodajnog mjesta' );
+ok( 2 === (int) $lp['counts']['usluge'], 'dnevnik broji retke, ne datoteke (stavka bez mjesta nije brojena)' );
+
+echo "== Prodajna mjesta: prikaz, REST, čišćenje\n";
+$ar = SCJ_Frontend::sc_arhiva( array() );
+ok( false !== strpos( $ar, 'prodavaonica, Vukovarska 20, Split' ) && 3 === substr_count( $ar, 'class="scj-mjesto"' ), '[sidrena_arhiva] grupirano po mjestu' );
+$ar2 = SCJ_Frontend::sc_arhiva( array( 'mjesto' => 'P-02' ) );
+ok( false === strpos( $ar2, 'scj-mjesto' ) && false !== strpos( $ar2, '_P-02_' ) && false === strpos( $ar2, '_WEB1_' ), '[sidrena_arhiva mjesto="P-02"]' );
+$tc = SCJ_Frontend::sc_cjenik( array( 'vrsta' => 'usluge', 'mjesto' => 'S-01' ) );
+ok( false !== strpos( $tc, 'Bojanje' ) && false === strpos( $tc, 'Šišanje' ), '[sidrena_cjenik mjesto="S-01"]' );
+$live = SCJ_Exporter::build_live( 'usluge', 'csv', 'P-02' );
+ok( false !== strpos( $live, 'Šišanje' ) && false === strpos( $live, 'Bojanje' ) && false === strpos( SCJ_Exporter::build_live( 'usluge', 'csv' ), 'Šišanje' ), 'REST uživo po mjestu (bez parametra prvo mjesto)' );
+$old_m8 = SCJ_Exporter::current( 'usluge', 'csv', 'm8' );
+touch( $GLOBALS['T_UP'] . '/cjenici/' . $old_m8['name'], time() - 50 * 86400 );
+SCJ_Exporter::cleanup();
+ok( file_exists( $GLOBALS['T_UP'] . '/cjenici/' . $old_m8['name'] ), 'čišćenje: zadnja datoteka mjesta ostaje i kad je stara' );
+
+echo "== Prodajna mjesta: uvoz\n";
+$csvm = $GLOBALS['T_UP'] . '/uvoz-mjesta.csv';
+file_put_contents( $csvm, "vrsta;id;mjesta\nstavka;$u1;P-02|S-01\nstavka;$u2;-\nstavka;$u3;X-99\n" );
+$r = SCJ_Tools::import_file( $csvm );
+ok( 'm8,m9' === get_post_meta( $u1, '_scj_mjesta' ) && '' === get_post_meta( $u2, '_scj_mjesta' ) && 'm7' === get_post_meta( $u3, '_scj_mjesta' ) && 1 === count( $r['errors'] ), 'uvoz stupca mjesta: oznake, "-" = sva, nepoznata oznaka = greška' );
+
+echo "== Prodajna mjesta: povratak na jedno mjesto\n";
+SCJ_Settings::update( array( 'zasebni_cjenici' => 0 ) );
+delete_transient( 'scj_lock' );
+sleep( 1 );
+SCJ_Exporter::publish( 'jedno' );
+$log = get_option( 'scj_log' );
+$lp  = end( $log );
+ok( 4 === count( $lp['files'] ) && false !== strpos( SCJ_Exporter::current( 'usluge', 'csv' )['name'], '_WEB1_usluge_' ) && false !== strpos( $ff( 'glavni', 'usluge' ), 'Šišanje' ), 'jedno mjesto: 4 datoteke, sve stavke, odabir mjesta se zanemaruje' );
+
 echo "\n" . ( $fails ? "NEUSPJELO: $fails" : "SVE PROŠLO" ) . "\n";
 exit( $fails ? 1 : 0 );

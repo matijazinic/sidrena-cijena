@@ -10,7 +10,8 @@ defined( 'ABSPATH' ) || exit;
  *                                                sifra="..." / SKU; bez id-a i šifre: trenutni proizvod ili zapis u petlji)
  *   prikaz="sve|cijena|sidrena|najniza"          što ispisati; "sidrena" ide ispod postojeće cijene na stranici
  *   oznaka="Tekst {datum}:"                      vlastiti tekst ispred iznosa; oznaka="" = samo iznos
- * [sidrena_arhiva]                               poveznice na objavljene CSV/XML cjenike
+ * [sidrena_arhiva mjesto="P-02"]                 poveznice na objavljene CSV/XML cjenike (mjesto = samo to prodajno mjesto)
+ * [sidrena_cjenik mjesto="P-02"]                 uz zaseban cjenik po mjestu: samo stavke koje se prodaju na tom mjestu
  *
  * PHP (predlošci): scj_stavka( 123|'SIFRA' ) za stavke i zapise vlastitih tipova, scj_proizvod( $product|ID|'SKU' ) za Woo.
  */
@@ -84,8 +85,9 @@ class SCJ_Frontend {
 		$atts = shortcode_atts(
 			array(
 				'vrsta' => 'sve',
-				'grupa' => '',
-				'izvor' => '',
+				'grupa'  => '',
+				'izvor'  => '',
+				'mjesto' => '',
 			),
 			$atts,
 			'sidrena_cjenik'
@@ -118,8 +120,13 @@ class SCJ_Frontend {
 
 		$rows  = array();
 		$dates = array();
+		$locs  = SCJ_Settings::publish_locations();
+		$loc   = ( $locs && '' !== (string) $atts['mjesto'] ) ? SCJ_Settings::location( (string) $atts['mjesto'] ) : null;
 		foreach ( $data as $d ) {
 			if ( ! $d || $d['iskljuci'] || null === $d['trenutna'] ) {
+				continue;
+			}
+			if ( $loc && ! in_array( $loc['id'], SCJ_Exporter::row_locations( $d, $locs ), true ) ) {
 				continue;
 			}
 			$rows[]              = $d;
@@ -247,21 +254,41 @@ class SCJ_Frontend {
 		return '<span class="scj-cijena">' . SCJ_Woo::plain_price_html( $product ) . ( $extra ? '<span class="scj-info">' . $extra . '</span>' : '' ) . '</span>';
 	}
 
-	public static function sc_arhiva() {
-		$d    = SCJ_Exporter::dir();
-		$out  = '<div class="scj-arhiva"><p>Cjenik u strojno čitljivom obliku (CSV/XML):</p><ul>';
+	public static function sc_arhiva( $atts = array() ) {
+		$atts   = shortcode_atts( array( 'mjesto' => '' ), $atts, 'sidrena_arhiva' );
+		$d      = SCJ_Exporter::dir();
+		$places = SCJ_Exporter::current_locations();
+		if ( '' !== (string) $atts['mjesto'] ) {
+			$want   = SCJ_Settings::location( (string) $atts['mjesto'] );
+			$places = $want ? array_values( array_intersect( $places, array( $want['id'] ) ) ) : array();
+		}
+		$many = count( $places ) > 1;
+		$out  = '<div class="scj-arhiva"><p>Cjenik u strojno čitljivom obliku (CSV/XML):</p>';
 		$seen = 0;
-		foreach ( array( 'proizvodi', 'usluge' ) as $tip ) {
-			foreach ( (array) SCJ_Settings::get( 'formati' ) as $fmt ) {
-				$f = SCJ_Exporter::current( $tip, $fmt );
-				if ( $f ) {
-					$out .= '<li><a href="' . esc_url( $f['url'] ) . '">' . esc_html( ucfirst( $tip ) . ' – ' . strtoupper( $fmt ) ) . '</a> <small>(' . esc_html( wp_date( 'j. n. Y. H:i', $f['mtime'] ) ) . ')</small></li>';
-					$seen++;
+		foreach ( $places as $place ) {
+			$items = '';
+			foreach ( array( 'proizvodi', 'usluge' ) as $tip ) {
+				foreach ( (array) SCJ_Settings::get( 'formati' ) as $fmt ) {
+					$f = SCJ_Exporter::current( $tip, $fmt, $place );
+					if ( $f ) {
+						$items .= '<li><a href="' . esc_url( $f['url'] ) . '">' . esc_html( ucfirst( $tip ) . ' – ' . strtoupper( $fmt ) ) . '</a> <small>(' . esc_html( wp_date( 'j. n. Y. H:i', $f['mtime'] ) ) . ')</small></li>';
+						$seen++;
+					}
 				}
 			}
+			if ( '' === $items ) {
+				continue;
+			}
+			if ( $many ) {
+				$l    = SCJ_Settings::location( $place );
+				$out .= '<p class="scj-mjesto"><strong>' . esc_html( $l ? $l['oblik'] . ', ' . $l['adresa'] : SCJ_Exporter::location_label( $place ) ) . '</strong></p><ul>' . $items . '</ul>';
+			} else {
+				$out .= '<ul>' . $items; // Jedno mjesto: isti oblik kao prije 1.4.0 (poveznica na arhivu u istom popisu).
+			}
 		}
-		$out .= '<li><a href="' . esc_url( $d['url'] . '/index.html' ) . '">Arhiva cjenika (30 dana)</a></li>';
-		$out .= '</ul></div>';
+		$archive = '<li><a href="' . esc_url( $d['url'] . '/index.html' ) . '">Arhiva cjenika (30 dana)</a></li>';
+		$out    .= $many ? '<ul>' . $archive . '</ul>' : $archive . '</ul>';
+		$out    .= '</div>';
 		return $seen ? $out : '';
 	}
 }

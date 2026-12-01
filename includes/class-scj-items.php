@@ -204,6 +204,7 @@ class SCJ_Items {
 			'dostupno'     => '0' !== (string) self::meta( $id, 'dostupno', '1' ),
 			'iskljuci'     => '1' === (string) self::meta( $id, 'iskljuci', '0' ),
 			'napomena'     => self::meta( $id, 'napomena', '' ),
+			'mjesta'       => self::meta( $id, 'mjesta', '' ),
 		);
 	}
 
@@ -233,6 +234,44 @@ class SCJ_Items {
 			return preg_match( '/^\d{4}-\d{2}-\d{2}$/', $raw ) ? $raw : '';
 		}
 		return sanitize_text_field( $raw );
+	}
+
+	/**
+	 * Odabir "Prodaje se u" (samo kad se objavljuje zaseban cjenik za svako prodajno mjesto). Ništa označeno = sva.
+	 *
+	 * @param string $raw  spremljena vrijednost (_scj_mjesta).
+	 * @param string $name ime polja u obrascu.
+	 */
+	public static function locations_field( $raw, $name = 'scj[mjesta]', $woo = false ) {
+		if ( 'zasebno' !== SCJ_Settings::mode() ) {
+			return '';
+		}
+		$picked = SCJ_Exporter::parse_locations( $raw );
+		$boxes  = '';
+		foreach ( SCJ_Settings::locations() as $l ) {
+			$label  = $l['oznaka'] . ' (' . $l['adresa'] . ')' . ( $l['aktivno'] ? '' : ', neaktivno' );
+			$box    = '<input type="checkbox" name="' . esc_attr( $name ) . '[]" value="' . esc_attr( $l['id'] ) . '" ' . checked( in_array( $l['id'], $picked, true ), true, false ) . '> ' . esc_html( $label );
+			$boxes .= $woo ? '<li><label>' . $box . '</label></li>' : '<label style="display:inline-block;margin-right:14px;font-weight:400">' . $box . '</label>';
+		}
+		$hidden = '<input type="hidden" name="' . esc_attr( $name ) . '[]" value="">';
+		$hint   = 'Ništa označeno = prodaje se na svim prodajnim mjestima.';
+		if ( $woo ) {
+			// Oznake kao WooCommerceov woocommerce_wp_radio(), da ih stil ploče ne razbaca.
+			return '<fieldset class="form-field"><legend>Prodaje se u</legend>' . $hidden . '<ul class="wc-radios">' . $boxes . '</ul><span class="description" style="clear:both;display:block">' . $hint . '</span></fieldset>';
+		}
+		return $hidden . $boxes . '<span class="description" style="display:block">' . $hint . '</span>';
+	}
+
+	/**
+	 * Vrijednost "Prodaje se u" iz obrasca (id-evi odvojeni zarezom, prazno = sva), ili null ako polja nema.
+	 */
+	public static function locations_value( $posted ) {
+		if ( ! is_array( $posted ) ) {
+			return null;
+		}
+		$ids = SCJ_Exporter::parse_locations( array_map( 'sanitize_key', $posted ) );
+		// Sva mjesta označena = isto kao ništa (novo mjesto onda automatski dobiva i ovu stavku).
+		return count( $ids ) === count( SCJ_Settings::locations() ) ? '' : implode( ',', $ids );
 	}
 
 	/**
@@ -316,6 +355,12 @@ class SCJ_Items {
 
 		<div class="scj-sep">Cjenik</div>
 		<p><label><input type="checkbox" name="scj[iskljuci]" value="1" <?php checked( $d['iskljuci'] ); ?>> Ne uključuj u javni cjenik (npr. usluga samo za tvrtke)</label></p>
+		<?php
+		$mjesta_html = self::locations_field( $d['mjesta'] );
+		if ( '' !== $mjesta_html ) {
+			echo '<p><strong>Prodaje se u</strong><br>' . $mjesta_html . '</p>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
+		}
+		?>
 		<script>
 			document.getElementById('scj_copy_price').addEventListener('click', function(e){
 				e.preventDefault();
@@ -364,6 +409,10 @@ class SCJ_Items {
 		}
 		update_post_meta( $post_id, '_scj_dostupno', empty( $in['dostupno'] ) ? '0' : '1' );
 		update_post_meta( $post_id, '_scj_iskljuci', empty( $in['iskljuci'] ) ? '0' : '1' );
+		$mjesta = self::locations_value( isset( $in['mjesta'] ) ? $in['mjesta'] : null );
+		if ( null !== $mjesta ) {
+			update_post_meta( $post_id, '_scj_mjesta', $mjesta );
+		}
 
 		self::after_change( $post_id );
 	}

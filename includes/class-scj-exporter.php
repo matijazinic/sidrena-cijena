@@ -174,11 +174,16 @@ class SCJ_Exporter {
 	 * "12345678903_prodavaonica_Ilica 150 Zagreb_P-01_roba_104_20261117_0745.csv".
 	 * Isti cjenik za sva prodajna mjesta: "12345678903_ZA_SVA_PRODAJNA_MJESTA_roba_104_20261117_0745.csv".
 	 */
-	public static function file_name( $tip, $broj, DateTimeImmutable $time, $ext ) {
+	public static function file_name( $tip, $broj, DateTimeImmutable $time, $ext, $mjesto = null ) {
 		$id    = trim( (string) SCJ_Settings::get( 'maticni_broj' ) );
 		$id    = '' !== $id ? $id : trim( (string) SCJ_Settings::get( 'oib' ) );
 		$parts = '' !== $id ? array( SCJ_Format::name_part( $id ) ) : array();
-		if ( SCJ_Settings::get( 'sva_mjesta' ) ) {
+		if ( is_array( $mjesto ) ) {
+			// Zaseban cjenik za svako prodajno mjesto (čl. 3. st. 7.).
+			$parts[] = SCJ_Format::name_part( $mjesto['oblik'] );
+			$parts[] = SCJ_Format::name_part( $mjesto['adresa'] );
+			$parts[] = SCJ_Format::name_part( $mjesto['oznaka'] );
+		} elseif ( SCJ_Settings::get( 'sva_mjesta' ) ) {
 			$parts[] = 'ZA_SVA_PRODAJNA_MJESTA';
 		} else {
 			$parts[] = SCJ_Format::name_part( SCJ_Settings::get( 'oblik_objekta' ) );
@@ -189,19 +194,51 @@ class SCJ_Exporter {
 		$parts[] = (string) (int) $broj;
 		$parts[] = $time->format( 'Ymd' );
 		$parts[] = $time->format( 'Hi' );
-		return apply_filters( 'scj_file_name', implode( '_', $parts ) . '.' . $ext, $tip, $broj, $time, $ext );
+		return apply_filters( 'scj_file_name', implode( '_', $parts ) . '.' . $ext, $tip, $broj, $time, $ext, $mjesto );
 	}
 
-	private static function meta( $broj, DateTimeImmutable $time ) {
+	private static function meta( $broj, DateTimeImmutable $time, $mjesto = null ) {
 		return array(
 			'vrijeme'       => $time->format( 'c' ),
 			'naziv_trgovca' => SCJ_Settings::get( 'naziv_trgovca' ),
 			'oib'           => SCJ_Settings::get( 'oib' ),
-			'oblik_objekta' => SCJ_Settings::get( 'oblik_objekta' ),
-			'adresa'        => SCJ_Settings::get( 'adresa' ),
-			'oznaka'        => SCJ_Settings::get( 'oznaka' ),
+			'oblik_objekta' => is_array( $mjesto ) ? $mjesto['oblik'] : SCJ_Settings::get( 'oblik_objekta' ),
+			'adresa'        => is_array( $mjesto ) ? $mjesto['adresa'] : SCJ_Settings::get( 'adresa' ),
+			'oznaka'        => is_array( $mjesto ) ? $mjesto['oznaka'] : SCJ_Settings::get( 'oznaka' ),
 			'broj_pohrane'  => $broj,
 		);
+	}
+
+	/**
+	 * Id-evi prodajnih mjesta iz polja _scj_mjesta ("glavni,m2"); nepostojeći se zanemaruju. Prazno = sva.
+	 */
+	public static function parse_locations( $raw ) {
+		$known = array_column( SCJ_Settings::locations(), 'id' );
+		$ids   = is_array( $raw ) ? $raw : explode( ',', (string) $raw );
+		return array_values( array_intersect( array_unique( array_filter( array_map( 'trim', $ids ) ) ), $known ) );
+	}
+
+	/**
+	 * Aktivna mjesta kojima redak pripada (id-evi). Redak bez odabira pripada svim aktivnim mjestima.
+	 *
+	 * @param array $row  redak cjenika (ključ 'mjesta').
+	 * @param array $locs aktivna mjesta.
+	 */
+	public static function row_locations( array $row, array $locs ) {
+		$active = array_column( $locs, 'id' );
+		$picked = self::parse_locations( isset( $row['mjesta'] ) ? $row['mjesta'] : '' );
+		return $picked ? array_values( array_intersect( $active, $picked ) ) : $active;
+	}
+
+	/**
+	 * Oznaka mjesta za popis objava: oznaka mjesta, ili ZA_SVA_PRODAJNA_MJESTA.
+	 */
+	public static function location_label( $mjesto ) {
+		if ( 'sva' === $mjesto ) {
+			return 'ZA_SVA_PRODAJNA_MJESTA';
+		}
+		$l = SCJ_Settings::location( $mjesto );
+		return $l ? $l['oznaka'] : (string) $mjesto;
 	}
 
 	/**
@@ -243,46 +280,61 @@ class SCJ_Exporter {
 
 			$broj    = (int) get_option( 'scj_counter', 0 ) + 1;
 			$time    = SCJ_Scheduler::now();
-			$meta    = self::meta( $broj, $time );
 			$formats = (array) SCJ_Settings::get( 'formati' );
 			$dir     = self::dir();
 			$writers = array();
 			$nums    = array();
+			// Zaseban cjenik po prodajnom mjestu: jedan prolaz kroz retke, redak ide u datoteke svih svojih mjesta.
+			$locs    = SCJ_Settings::publish_locations();
+			$by_id   = $locs ? array_combine( array_column( $locs, 'id' ), $locs ) : array();
+			$default = SCJ_Settings::get( 'sva_mjesta' ) ? 'sva' : 'glavni';
+			$targets = array( '' );
 
 			foreach ( self::all_rows() as $row ) {
 				$tip = 'usluga' === $row['tip'] ? 'usluge' : 'proizvodi';
-				if ( ! isset( $writers[ $tip ] ) ) {
-					// Svaka vrsta cjenika je zasebna datoteka sa svojim brojem pohrane (CSV i XML iste vrste dijele broj).
-					$nums[ $tip ]    = $broj + count( $writers );
-					$writers[ $tip ] = array();
-					$tip_meta        = array_merge( $meta, array( 'broj_pohrane' => $nums[ $tip ] ) );
-					foreach ( $formats as $fmt ) {
-						// Privremeni naziv; konačni se određuje na kraju, nakon zatvaranja datoteke.
-						$tmp = $dir['path'] . '/.scj-' . $broj . '-' . $tip . '.' . $fmt . '.tmp';
-						$h   = fopen( $tmp, 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
-						if ( ! $h ) {
-							throw new Exception( 'Ne mogu stvoriti privremenu datoteku u ' . $dir['path'] );
+				if ( $locs ) {
+					$targets = self::row_locations( $row, $locs );
+				}
+				foreach ( $targets as $lid ) {
+					$k = $lid . '|' . $tip;
+					if ( ! isset( $writers[ $k ] ) ) {
+						// Svaka datoteka (mjesto x vrsta) ima svoj broj pohrane; CSV i XML iste datoteke dijele broj.
+						$nums[ $k ]    = $broj + count( $writers );
+						$writers[ $k ] = array();
+						$w_meta        = self::meta( $nums[ $k ], $time, $lid ? $by_id[ $lid ] : null );
+						foreach ( $formats as $fmt ) {
+							// Privremeni naziv; konačni se određuje na kraju, nakon zatvaranja datoteke.
+							$tmp = $dir['path'] . '/.scj-' . $broj . '-' . ( $lid ? $lid . '-' : '' ) . $tip . '.' . $fmt . '.tmp';
+							$h   = fopen( $tmp, 'wb' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fopen
+							if ( ! $h ) {
+								throw new Exception( 'Ne mogu stvoriti privremenu datoteku u ' . $dir['path'] );
+							}
+							$w               = new SCJ_Writer( $h, $fmt, $tip, $w_meta );
+							$w->tmp          = $tmp;
+							$writers[ $k ][] = $w;
 						}
-						$w                 = new SCJ_Writer( $h, $fmt, $tip, $tip_meta );
-						$w->tmp            = $tmp;
-						$writers[ $tip ][] = $w;
+					}
+					foreach ( $writers[ $k ] as $w ) {
+						$w->write( $row );
 					}
 				}
-				foreach ( $writers[ $tip ] as $w ) {
-					$w->write( $row );
-				}
-				$counts[ $tip ]++;
-				if ( null === $row['sidrena'] ) {
-					$missing++;
+				if ( $targets ) {
+					$counts[ $tip ]++;
+					if ( null === $row['sidrena'] ) {
+						$missing++;
+					}
 				}
 				SCJ_History::record( $row['item'], $row['redovna'], $row['trenutna'] );
 			}
 
-			foreach ( $writers as $tip => $list ) {
+			$records = get_option( 'scj_files', array() );
+			$records = is_array( $records ) ? $records : array();
+			foreach ( $writers as $k => $list ) {
+				list( $lid, $tip ) = explode( '|', $k );
 				foreach ( $list as $w ) {
 					$w->finish();
 					fclose( $w->handle ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose
-					$name = self::file_name( $tip, $nums[ $tip ], $time, $w->format );
+					$name = self::file_name( $tip, $nums[ $k ], $time, $w->format, $lid ? $by_id[ $lid ] : null );
 					$path = $dir['path'] . '/' . $name;
 					$i    = 1;
 					while ( file_exists( $path ) ) {
@@ -292,8 +344,12 @@ class SCJ_Exporter {
 					if ( ! rename( $w->tmp, $path ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename
 						throw new Exception( 'Ne mogu spremiti ' . $name );
 					}
-					$w->path = $path;
-					$files[] = basename( $path );
+					$w->path                      = $path;
+					$files[]                      = basename( $path );
+					$records[ basename( $path ) ] = array(
+						'mjesto' => $lid ? $lid : $default,
+						'tip'    => $tip,
+					);
 				}
 			}
 
@@ -301,6 +357,12 @@ class SCJ_Exporter {
 				$errors[] = 'Nema proizvoda ni usluga za objavu.';
 			} else {
 				update_option( 'scj_counter', max( $nums ), false );
+				update_option( 'scj_files', $records, false );
+			}
+			foreach ( $locs ? $locs : array() as $l ) {
+				if ( ! isset( $writers[ $l['id'] . '|proizvodi' ] ) && ! isset( $writers[ $l['id'] . '|usluge' ] ) ) {
+					$errors[] = 'Prodajno mjesto ' . $l['oznaka'] . ' (' . $l['adresa'] . ') nema nijedan proizvod ni uslugu, pa za njega nema cjenika.';
+				}
 			}
 			if ( $missing ) {
 				$errors[] = $missing . ' ' . SCJ_Format::plural( $missing, 'stavka nema', 'stavke nemaju', 'stavki nema' ) . ' upisanu sidrenu cijenu.';
@@ -384,6 +446,7 @@ class SCJ_Exporter {
 				'url'    => $d['url'] . '/' . rawurlencode( $f ),
 				'format' => $m[1],
 				'tip'    => self::detect_tip( $p, $f, $m[1] ),
+				'mjesto' => self::file_location( $f ),
 				'mtime'  => filemtime( $p ),
 				'size'   => filesize( $p ),
 			);
@@ -424,11 +487,23 @@ class SCJ_Exporter {
 	}
 
 	/**
-	 * Najnovija datoteka po vrsti i formatu.
+	 * Prodajno mjesto datoteke (id ili "sva"): iz zapisa objave, a za datoteke objavljene prije 1.4.0 iz naziva
+	 * (ZA_SVA_PRODAJNA_MJESTA = zajednički cjenik, inače prvo mjesto).
 	 */
-	public static function latest( $tip, $format ) {
+	private static function file_location( $name ) {
+		$records = get_option( 'scj_files', array() );
+		if ( is_array( $records ) && isset( $records[ $name ]['mjesto'] ) ) {
+			return (string) $records[ $name ]['mjesto'];
+		}
+		return false !== strpos( $name, '_ZA_SVA_PRODAJNA_MJESTA_' ) ? 'sva' : 'glavni';
+	}
+
+	/**
+	 * Najnovija datoteka po vrsti i formatu (i mjestu, ako je zadano).
+	 */
+	public static function latest( $tip, $format, $mjesto = null ) {
 		foreach ( self::files() as $f ) {
-			if ( $f['tip'] === $tip && $f['format'] === $format ) {
+			if ( $f['tip'] === $tip && $f['format'] === $format && ( null === $mjesto || $f['mjesto'] === $mjesto ) ) {
 				return $f;
 			}
 		}
@@ -440,13 +515,13 @@ class SCJ_Exporter {
 	 * (npr. trgovac više nema usluga ili su virtualni proizvodi prebačeni u usluge), vraća null.
 	 * Instalacije bez zapisa zadnje objave (prije 1.1.1) vraćaju najnoviju datoteku.
 	 */
-	public static function current( $tip, $format ) {
+	public static function current( $tip, $format, $mjesto = null ) {
 		$names = get_option( 'scj_current_files', null );
 		if ( ! is_array( $names ) || ! $names ) {
-			return self::latest( $tip, $format );
+			return self::latest( $tip, $format, $mjesto );
 		}
 		foreach ( self::files() as $f ) {
-			if ( $f['tip'] === $tip && $f['format'] === $format && in_array( $f['name'], $names, true ) ) {
+			if ( $f['tip'] === $tip && $f['format'] === $format && in_array( $f['name'], $names, true ) && ( null === $mjesto || $f['mjesto'] === $mjesto ) ) {
 				return $f;
 			}
 		}
@@ -454,22 +529,52 @@ class SCJ_Exporter {
 	}
 
 	/**
-	 * Briše datoteke starije od zadanog broja dana, ali nikad zadnju po vrsti i formatu.
+	 * Mjesta (id ili "sva") čije su datoteke u zadnjoj objavi, redom prvog pojavljivanja.
+	 */
+	public static function current_locations() {
+		$names = get_option( 'scj_current_files', null );
+		$out   = array();
+		foreach ( self::files() as $f ) {
+			if ( ( ! is_array( $names ) || ! $names || in_array( $f['name'], $names, true ) ) && ! in_array( $f['mjesto'], $out, true ) ) {
+				$out[] = $f['mjesto'];
+			}
+		}
+		$order = array_column( SCJ_Settings::locations(), 'id' );
+		usort(
+			$out,
+			function ( $a, $b ) use ( $order ) {
+				return (int) array_search( $a, $order, true ) <=> (int) array_search( $b, $order, true );
+			}
+		);
+		return $out;
+	}
+
+	/**
+	 * Briše datoteke starije od zadanog broja dana, ali nikad zadnju po mjestu, vrsti i formatu.
 	 */
 	public static function cleanup() {
 		$days   = max( 31, (int) SCJ_Settings::get( 'zadrzi_dana' ) );
 		$cutoff = time() - $days * DAY_IN_SECONDS;
 		$keep   = array();
 		$d      = self::dir();
+		$names  = array();
 		foreach ( self::files() as $f ) {
-			$k = $f['tip'] . $f['format'];
+			$k = $f['mjesto'] . '|' . $f['tip'] . $f['format'];
 			if ( ! isset( $keep[ $k ] ) ) {
-				$keep[ $k ] = true;
+				$keep[ $k ]          = true;
+				$names[ $f['name'] ] = true;
 				continue;
 			}
 			if ( $f['mtime'] < $cutoff ) {
 				wp_delete_file( $d['path'] . '/' . $f['name'] );
+			} else {
+				$names[ $f['name'] ] = true;
 			}
+		}
+		// Zapis objava samo za datoteke koje još postoje.
+		$records = get_option( 'scj_files', array() );
+		if ( is_array( $records ) && $records ) {
+			update_option( 'scj_files', array_intersect_key( $records, $names ), false );
 		}
 	}
 
@@ -488,26 +593,48 @@ class SCJ_Exporter {
 			'cjenici'  => array_map(
 				function ( $f ) {
 					return array(
-						'datoteka' => $f['name'],
-						'url'      => $f['url'],
-						'vrsta'    => $f['tip'],
-						'format'   => $f['format'],
+						'datoteka'   => $f['name'],
+						'url'        => $f['url'],
+						'vrsta'      => $f['tip'],
+						'format'     => $f['format'],
+						'mjesto'     => self::location_label( $f['mjesto'] ),
 						'objavljeno' => wp_date( 'c', $f['mtime'] ),
 					);
 				},
 				$files
 			),
 		);
+		if ( 'zasebno' === SCJ_Settings::mode() ) {
+			$json['prodajna_mjesta'] = array_map(
+				function ( $l ) {
+					return array(
+						'oznaka' => $l['oznaka'],
+						'oblik'  => $l['oblik'],
+						'adresa' => $l['adresa'],
+					);
+				},
+				SCJ_Settings::locations( true )
+			);
+		}
 		file_put_contents( $d['path'] . '/index.json', wp_json_encode( $json, JSON_PRETTY_PRINT | JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore
 
 		$html  = '<!doctype html><html lang="hr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">';
 		$html .= '<title>Cjenici – ' . esc_html( SCJ_Settings::get( 'naziv_trgovca' ) ) . '</title>';
 		$html .= '<style>body{font-family:system-ui,sans-serif;max-width:860px;margin:2rem auto;padding:0 1rem;color:#1d2327}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.4rem .6rem;border-bottom:1px solid #ddd;font-size:.95rem}</style></head><body>';
-		$html .= '<h1>Cjenici</h1><p>' . esc_html( SCJ_Settings::get( 'naziv_trgovca' ) ) . ' · ' . esc_html( SCJ_Settings::get( 'oblik_objekta' ) ) . ', ' . esc_html( SCJ_Settings::get( 'adresa' ) ) . '</p>';
+		$many  = count( array_unique( array_column( $files, 'mjesto' ) ) ) > 1;
+		if ( 'zasebno' === SCJ_Settings::mode() ) {
+			$html .= '<h1>Cjenici</h1><p>' . esc_html( SCJ_Settings::get( 'naziv_trgovca' ) ) . '</p><ul>';
+			foreach ( SCJ_Settings::locations( true ) as $l ) {
+				$html .= '<li>' . esc_html( $l['oznaka'] . ': ' . $l['oblik'] . ', ' . $l['adresa'] ) . '</li>';
+			}
+			$html .= '</ul>';
+		} else {
+			$html .= '<h1>Cjenici</h1><p>' . esc_html( SCJ_Settings::get( 'naziv_trgovca' ) ) . ' · ' . esc_html( SCJ_Settings::get( 'sva_mjesta' ) ? 'cjenik za sva prodajna mjesta' : SCJ_Settings::get( 'oblik_objekta' ) . ', ' . SCJ_Settings::get( 'adresa' ) ) . '</p>';
+		}
 		$html .= '<p>Objava cjenika prema Pravilniku o načinu objave cjenika proizvoda (NN 132/2026). Strojno čitljiv popis: <a href="index.json">index.json</a></p>';
-		$html .= '<table><thead><tr><th>Datoteka</th><th>Vrsta</th><th>Objavljeno</th></tr></thead><tbody>';
+		$html .= '<table><thead><tr><th>Datoteka</th>' . ( $many ? '<th>Prodajno mjesto</th>' : '' ) . '<th>Vrsta</th><th>Objavljeno</th></tr></thead><tbody>';
 		foreach ( $files as $f ) {
-			$html .= '<tr><td><a href="' . esc_attr( rawurlencode( $f['name'] ) ) . '">' . esc_html( $f['name'] ) . '</a></td><td>' . esc_html( $f['tip'] ) . '</td><td>' . esc_html( wp_date( 'j. n. Y. H:i', $f['mtime'] ) ) . '</td></tr>';
+			$html .= '<tr><td><a href="' . esc_attr( rawurlencode( $f['name'] ) ) . '">' . esc_html( $f['name'] ) . '</a></td>' . ( $many ? '<td>' . esc_html( self::location_label( $f['mjesto'] ) ) . '</td>' : '' ) . '<td>' . esc_html( $f['tip'] ) . '</td><td>' . esc_html( wp_date( 'j. n. Y. H:i', $f['mtime'] ) ) . '</td></tr>';
 		}
 		$html .= '</tbody></table></body></html>';
 		file_put_contents( $d['path'] . '/index.html', $html ); // phpcs:ignore
@@ -516,13 +643,24 @@ class SCJ_Exporter {
 	/**
 	 * Cjenik generiran u trenutku zahtjeva (za REST krajnju točku).
 	 */
-	public static function build_live( $tip, $format ) {
+	public static function build_live( $tip, $format, $mjesto = null ) {
 		$h    = fopen( 'php://temp', 'w+b' ); // phpcs:ignore
 		$time = SCJ_Scheduler::now();
-		$w    = new SCJ_Writer( $h, $format, $tip, self::meta( (int) get_option( 'scj_counter', 0 ), $time ) );
+		$locs = SCJ_Settings::publish_locations();
+		$loc  = null;
+		if ( $locs ) {
+			// Zaseban cjenik po mjestu: zadano prvo mjesto.
+			$loc = $locs[0];
+			foreach ( $locs as $l ) {
+				if ( null !== $mjesto && ( $l['id'] === $mjesto || $l['oznaka'] === $mjesto ) ) {
+					$loc = $l;
+				}
+			}
+		}
+		$w = new SCJ_Writer( $h, $format, $tip, self::meta( (int) get_option( 'scj_counter', 0 ), $time, $loc ) );
 		foreach ( self::all_rows() as $row ) {
 			$row_tip = 'usluga' === $row['tip'] ? 'usluge' : 'proizvodi';
-			if ( $row_tip === $tip ) {
+			if ( $row_tip === $tip && ( ! $loc || in_array( $loc['id'], self::row_locations( $row, $locs ), true ) ) ) {
 				$w->write( $row );
 			}
 		}

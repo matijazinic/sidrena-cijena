@@ -220,6 +220,7 @@ class SCJ_Woo {
 				'description' => 'Ne uključuj u javni CSV/XML cjenik (npr. prodaja samo tvrtkama)',
 			)
 		);
+		echo SCJ_Items::locations_field( $product_object ? (string) $product_object->get_meta( '_scj_mjesta', true ) : '', '_scj_mjesta', true ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped
 		echo '</div>';
 	}
 
@@ -242,7 +243,16 @@ class SCJ_Woo {
 			$d = sanitize_text_field( wp_unslash( $_POST['_scj_datum'] ) );
 			$product->update_meta_data( '_scj_datum', preg_match( '/^\d{4}-\d{2}-\d{2}$/', $d ) ? $d : '' );
 		}
+		$before = array( (string) $product->get_meta( '_scj_iskljuci', true ), (string) $product->get_meta( '_scj_mjesta', true ) );
 		$product->update_meta_data( '_scj_iskljuci', isset( $_POST['_scj_iskljuci'] ) ? 'yes' : 'no' );
+		$mjesta = SCJ_Items::locations_value( isset( $_POST['_scj_mjesta'] ) ? wp_unslash( $_POST['_scj_mjesta'] ) : null ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput.InputNotSanitized
+		if ( null !== $mjesta ) {
+			$product->update_meta_data( '_scj_mjesta', $mjesta );
+		}
+		// Proizvod maknut iz cjenika ili premješten na drugo prodajno mjesto: cjenik se mijenja i bez promjene cijene.
+		if ( array( (string) $product->get_meta( '_scj_iskljuci', true ), (string) $product->get_meta( '_scj_mjesta', true ) ) !== $before && 'publish' === $product->get_status() ) {
+			SCJ_Scheduler::queue_publish();
+		}
 		// phpcs:enable
 
 		self::maybe_auto_anchor( $product );
@@ -644,6 +654,8 @@ class SCJ_Woo {
 			'barkod'          => self::barcode( $product ),
 			// Od 17. 11. 2026. nije u zadanim stupcima cjenika (može se vratiti filterom scj_columns). Dostupno = stvarno na zalihi.
 			'dostupno'        => 'instock' === $product->get_stock_status(),
+			// Prodajna mjesta (1.4.0): varijacija nasljeđuje odabir proizvoda.
+			'mjesta'          => self::parent_meta( $product, '_scj_mjesta' ),
 		);
 	}
 
