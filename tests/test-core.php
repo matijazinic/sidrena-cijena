@@ -119,6 +119,14 @@ file_put_contents( $recent, "x" );
 touch( $recent, time() - 25 * 86400 );
 SCJ_Exporter::cleanup();
 ok( ! file_exists( $old ) && file_exists( $recent ), 'briše >35 dana, čuva <30 dana' );
+SCJ_Settings::update( array( 'zadrzi_dana' => 16 ) );
+$keep16 = $GLOBALS['T_UP'] . '/cjenici/Internet-trgovina_Ilica-1-Zagreb_WEB1_00000_20260920-060000_usluge.xml';
+file_put_contents( $keep16, "x" );
+touch( $keep16, time() - 10 * 86400 );
+SCJ_Exporter::cleanup();
+ok( ! file_exists( $recent ) && file_exists( $keep16 ), 'zadrzi_dana 16: briše 25 dana staru, čuva 10 dana staru' );
+wp_delete_file( $keep16 );
+SCJ_Settings::update( array( 'zadrzi_dana' => 35 ) );
 
 echo "== Važeći cjenik = zadnja objava\n";
 ok( SCJ_Exporter::current( 'usluge', 'csv' )['name'] === SCJ_Exporter::latest( 'usluge', 'csv' )['name'], 'current = latest dok se vrsta objavljuje' );

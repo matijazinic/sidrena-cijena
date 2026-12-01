@@ -553,7 +553,7 @@ class SCJ_Exporter {
 	 * Briše datoteke starije od zadanog broja dana, ali nikad zadnju po mjestu, vrsti i formatu.
 	 */
 	public static function cleanup() {
-		$days   = max( 31, (int) SCJ_Settings::get( 'zadrzi_dana' ) );
+		$days   = max( 16, (int) SCJ_Settings::get( 'zadrzi_dana' ) );
 		$cutoff = time() - $days * DAY_IN_SECONDS;
 		$keep   = array();
 		$d      = self::dir();
